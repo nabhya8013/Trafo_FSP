@@ -38,13 +38,15 @@ def run():
     assert engine.dialect.name == "postgresql"
     token = uuid4().hex[:10]
     password = "Phase3Test-123!"
-    with TestClient(app) as creator, TestClient(app) as reviewer, TestClient(app) as outsider:
+    with (TestClient(app) as creator, TestClient(app) as reviewer,
+          TestClient(app) as qa, TestClient(app) as outsider):
         with SessionLocal() as db:
             tenants = [Tenant(name=f"Phase 3 {token} A"), Tenant(name=f"Phase 3 {token} B")]
             db.add_all(tenants)
             db.flush()
             users = []
             for label, role, tenant in [("creator", "FIELD_ENGINEER", tenants[0]),
+                                        ("qa", "QA_INSPECTOR", tenants[0]),
                                         ("reviewer", "PLANT_HEAD", tenants[0]),
                                         ("outsider", "ADMIN", tenants[1])]:
                 user = User(email=f"phase3-{label}-{token}@example.com", display_name=label,
@@ -56,7 +58,7 @@ def run():
                 users.append(user)
             db.commit()
             tenant_a, tenant_b = [t.id for t in tenants]
-            creator_id, reviewer_id = users[0].id, users[1].id
+            creator_id, qa_id, reviewer_id = [user.id for user in users[:3]]
 
         def login(client, label):
             response = client.post("/api/v1/auth/login", json={"email": f"phase3-{label}-{token}@example.com", "password": password})
@@ -64,6 +66,7 @@ def run():
             return {"X-CSRF-Token": response.json()["csrf_token"]}
 
         ch = login(creator, "creator")
+        qh = login(qa, "qa")
         rh = login(reviewer, "reviewer")
         oh = login(outsider, "outsider")
 
@@ -170,12 +173,18 @@ def run():
         assert self_approval["status"] == "rejected"
         review, _ = push(creator, ch, "documents", record_id, "update", {"status": "UNDER_REVIEW"}, 1)
         assert review["status"] == "accepted", review
+        skipped_review, _ = push(reviewer, rh, "documents", record_id, "update",
+                                 {"status": "APPROVED", "payload": {"reviewedById": qa_id, "approvedById": reviewer_id}}, 2)
+        assert skipped_review["status"] == "rejected", skipped_review
+        reviewed, _ = push(qa, qh, "documents", record_id, "update",
+                           {"status": "REVIEWED", "payload": {"reviewedById": qa_id}}, 2)
+        assert reviewed["status"] == "accepted", reviewed
         approved, _ = push(reviewer, rh, "documents", record_id, "update",
-                           {"status": "APPROVED", "payload": {"reviewedById": reviewer_id, "approvedById": reviewer_id}}, 2)
+                           {"status": "APPROVED", "payload": {"approvedById": reviewer_id}}, 3)
         assert approved["status"] == "accepted", approved
         assert approved["data"]["status"] == "APPROVED"
 
-        foreign_record, _ = push(outsider, oh, "documents", record_id, "update", {"status": "DRAFT"}, 3)
+        foreign_record, _ = push(outsider, oh, "documents", record_id, "update", {"status": "DRAFT"}, 4)
         assert foreign_record["status"] == "rejected"
         attachment_params = {"owner_type": "project", "owner_id": project_id, "filename": "evidence.txt",
                              "mime_type": "text/plain", "bytes": 4, "sha256_hex": sha256(b"test").hexdigest()}
@@ -191,7 +200,7 @@ def run():
 
         pulled = reviewer.get("/api/v1/sync/pull").json()
         assert any(i["entity_id"] == project_id and i["version"] == 2 for i in pulled["items"])
-        assert any(i["entity_id"] == record_id and i["version"] == 3 for i in pulled["items"])
+        assert any(i["entity_id"] == record_id and i["version"] == 4 for i in pulled["items"])
         document_create = next(i for i in pulled["items"] if i["entity_id"] == record_id and i["kind"] == "create")
         assert document_create["data"]["payload"]["version"] == "1.0"
         assert document_create["version"] == 1 and isinstance(document_create["version"], int)
