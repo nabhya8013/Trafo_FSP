@@ -81,6 +81,38 @@ test('procurement derives total and rejects unauthorized or self approval', () =
   assert.equal(h.tables.procurementOrders[1].totalAmount,24.5);
   assert.equal(h.tables.procurementOrders[1].status,'DRAFT');
 });
+test('procurement rejects zero quantity and preserves a zero rate', () => {
+  const h=setup('procurement',{projects:[{id:'p'}]},
+    {'po-desc':'Oil','po-project':'p','po-qty':'0','po-unit-rate':'12.25','po-total':'0'});
+  h.view.savePO('');
+  assert.equal((h.tables.procurementOrders || []).length,0);
+  h.elements['po-qty'].value='2';
+  h.view.savePO('');
+  const row=h.tables.procurementOrders[0];
+  assert.equal(row.qty,2);
+  assert.equal(row.unitRate,12.25);
+  assert.equal(row.totalAmount,24.5);
+  let modal='';
+  h.ctx.Modal.open=(_,html)=>{modal=html;};
+  h.view.openEditModal(row.id);
+  assert.match(modal,/id="po-qty"[^>]*value="2"/);
+  h.elements['po-qty'].value='2';
+  h.elements['po-unit-rate'].value='0';
+  h.view.savePO(row.id);
+  assert.equal(row.qty,2);
+  assert.equal(row.unitRate,0);
+  assert.equal(row.totalAmount,0);
+  h.view.openEditModal(row.id);
+  assert.match(modal,/id="po-unit-rate"[^>]*value="0"/);
+  assert.match(modal,/id="po-total"[^>]*value="0"/);
+  h.elements['po-qty'].value='';
+  h.elements['po-unit-rate'].value='';
+  h.view.savePO(row.id);
+  assert.equal(row.qty,null);
+  assert.equal(row.unitRate,null);
+  assert.equal(row.totalAmount,null);
+});
+
 test('equipment cannot check out when expired or already in use', () => {
   const h=setup('equipment',{projects:[{id:'p'}],siteEquipment:[{id:'e',status:'AVAILABLE',calibrationDue:'2000-01-01'}]},
     {'co-project':'p','co-notes':''});

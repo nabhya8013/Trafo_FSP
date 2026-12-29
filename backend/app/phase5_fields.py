@@ -4,13 +4,14 @@ Catalogue IDs identify the source labels; browser enums come from the named
 views. These checks accept partial records and do not decide release status.
 """
 from datetime import date, datetime, timedelta, timezone
-from math import isfinite
+from math import isclose, isfinite
 import re
 
 
 # weatherlog.js, energymeter.js, loadprofile.js, precommtests.js,
 # vacuumprocessing.js. Catalogue ranges are input bounds, not pass criteria.
 NUMBERS = {
+    "procurementOrders": {"qty": (0, None, True)},  # FVS-1039, when supplied
     "weatherLogs": {
         "humidity": (0, 100, False),       # FVS-0788
         "windSpeedKmh": (0, 200, False),  # FVS-0789
@@ -74,6 +75,38 @@ def _present(value):
     return value is not None and value != ""
 
 
+def _validate_dispatch_pressures(payload, errors):
+    readings = payload.get("enrouteReadings")
+    if readings is None:
+        return
+    if not isinstance(readings, list):
+        errors["enrouteReadings"] = "Enter a list of en-route readings."
+        return
+    for index, reading in enumerate(readings):
+        key = f"enrouteReadings.{index}"
+        if not isinstance(reading, dict):
+            errors[key] = "Enter a valid en-route reading."
+            continue
+        pressures = []
+        for field, divisor in (("pressurePsi", 1), ("pressureKpa", 6.894757293)):
+            value = reading.get(field)
+            if not _present(value):
+                continue
+            try:
+                if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                    raise ValueError
+                psi = float(value) / divisor
+                if not isfinite(psi) or psi < 2 - 1e-9 or psi > 7 + 1e-9:
+                    raise ValueError
+                if field == "pressurePsi" and not isclose(psi * 10, round(psi * 10), abs_tol=1e-7):
+                    raise ValueError
+                pressures.append(psi)
+            except (ValueError, OverflowError):
+                errors[f"{key}.{field}"] = "Enter en-route pressure from 2 to 7 PSI, to one decimal place."
+        if len(pressures) == 2 and not isclose(*pressures, rel_tol=1e-5):
+            errors[key] = "PSI and kPa must describe the same pressure."
+
+
 def _timestamp(value):
     if not isinstance(value, str) or not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", value):
         raise ValueError
@@ -84,6 +117,8 @@ def _timestamp(value):
 def validate_phase5_fields(record_type: str, payload: dict) -> dict[str, str]:
     """Return field-keyed errors for supplied values without mutating payload."""
     errors = {}
+    if record_type == "factoryDispatchData":
+        _validate_dispatch_pressures(payload, errors)
     for key, (lower, upper, exclusive) in NUMBERS.get(record_type, {}).items():
         value = payload.get(key)
         if not _present(value):

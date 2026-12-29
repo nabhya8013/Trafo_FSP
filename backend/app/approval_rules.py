@@ -203,11 +203,14 @@ WORKFLOWS: dict[str, Workflow] = {
     "deviations": Workflow(
         initial=("OPEN",), open=_set("OPEN"), editors=ANYONE,
         author_fields=("reportedById", "submittedBy"),
+        author_statuses=_set("PENDING_APPROVAL"),
         evidence=_set("submittedAt", "submittedBy", "approvedAt", "approvedBy", "approvalRemarks",
                       "rejectedAt", "rejectedBy", "rejectionRemarks", "closedAt", "closedBy"),
         admin_deletable=_set("PENDING_APPROVAL", "REJECTED"),
         steps={
             ("OPEN", "PENDING_APPROVAL"): Step(ANYONE, _set("submittedAt", "submittedBy"), _set("submittedBy")),
+            # Reopen without changing content or erasing the rejection evidence.
+            ("REJECTED", "OPEN"): Step(_set("ADMIN"), creator=True),
             ("PENDING_APPROVAL", "APPROVED"): Step(
                 _HQ, _set("approvedAt", "approvedBy", "approvalRemarks"), _set("approvedBy"), approval=True),
             ("PENDING_APPROVAL", "REJECTED"): Step(
@@ -254,10 +257,11 @@ WORKFLOWS: dict[str, Workflow] = {
         steps={("DRAFT", "FINAL"): Step(_ENGINEERING), ("FINAL", "SIGNED"): Step(_ENGINEERING)}),
     "shiftHandovers": Workflow(
         initial=("DRAFT",), open=_set("DRAFT"), editors=ANYONE,
-        evidence=_set("acknowledgedAt"), admin_deletable=_set("HANDED_OVER"),
+        evidence=_set("acknowledgedById", "acknowledgedAt"), admin_deletable=_set("HANDED_OVER"),
         steps={
             ("DRAFT", "HANDED_OVER"): Step(ANYONE),
-            ("HANDED_OVER", "ACKNOWLEDGED"): Step(ANYONE, _set("takingOverById", "acknowledgedAt")),
+            ("HANDED_OVER", "ACKNOWLEDGED"): Step(ANYONE, _set("takingOverById", "acknowledgedById", "acknowledgedAt"),
+                                                   stamps=_set("acknowledgedById")),
         }),
 }
 # The sign-off order of a work order (CHAIN_ROLES in js/views/signatures.js).
@@ -520,6 +524,8 @@ def update_errors(record_type: str, before: dict | None, payload: dict, previous
 
 
 def _acknowledge_errors(before, payload, actor_id, authors, roles) -> dict[str, str]:
+    if not _blank(payload.get("acknowledgedById")) and payload.get("acknowledgedById") != actor_id:
+        return {"acknowledgedById": "This must be the signed-in user."}
     giver = before.get("handingOverById")
     if actor_id == giver or (not giver and actor_id in authors):
         return {"status": "You cannot acknowledge your own handover."}

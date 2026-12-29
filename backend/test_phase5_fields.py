@@ -26,6 +26,33 @@ def test_numeric_bounds(kind, key, good, bad):
         assert key in validate_phase5_fields(kind, {key: value})
 
 
+@pytest.mark.parametrize("psi", [2, 4.5, 7, "4.5", None])
+def test_dispatch_enroute_pressure_accepts_boundaries_and_optional_values(psi):
+    reading = {"pressurePsi": psi}
+    if psi is not None:
+        reading["pressureKpa"] = float(psi) * 6.894757293
+    assert validate_phase5_fields("factoryDispatchData", {"enrouteReadings": [reading]}) == {}
+
+
+@pytest.mark.parametrize("psi", [1, 1.99, 7.01, 8, -2, 4.55, "NaN", "Infinity", True, "bad"])
+def test_dispatch_enroute_pressure_rejects_invalid_values(psi):
+    errors = validate_phase5_fields("factoryDispatchData", {"enrouteReadings": [
+        {"pressurePsi": 4.5}, {"pressurePsi": psi},
+    ]})
+    assert "enrouteReadings.1.pressurePsi" in errors
+
+
+def test_dispatch_enroute_pressure_validates_legacy_units_and_structure():
+    def validate(readings):
+        return validate_phase5_fields("factoryDispatchData", {"enrouteReadings": readings})
+
+    assert validate([{"pressureKpa": 2 * 6.894757293}, {"pressureKpa": 7 * 6.894757293}]) == {}
+    assert "enrouteReadings.0.pressureKpa" in validate([{"pressureKpa": 1 * 6.894757293}])
+    assert "enrouteReadings.0" in validate([{"pressurePsi": 4, "pressureKpa": 40}])
+    assert "enrouteReadings" in validate({})
+    assert "enrouteReadings.0" in validate([None])
+
+
 @pytest.mark.parametrize(("kind", "key", "valid"), [
     ("weatherLogs", "conditions", "CLEAR"),
     ("weatherLogs", "windDirection", "NE"),
@@ -81,6 +108,13 @@ def test_partial_unknown_and_unrelated_fields_are_preserved():
 def test_efficiency_losses_cannot_both_be_zero():
     assert "loadLossW" in validate_phase5_fields("efficiencyCalcs", {"noLoadW": 0, "loadLossW": 0})
     assert validate_phase5_fields("efficiencyCalcs", {"noLoadW": 0, "loadLossW": 1}) == {}
+
+
+def test_procurement_quantity_must_be_positive_when_supplied():
+    assert validate_phase5_fields("procurementOrders", {"qty": None}) == {}
+    assert validate_phase5_fields("procurementOrders", {"qty": 2}) == {}
+    for value in (0, -1, "NaN", "Infinity"):
+        assert "qty" in validate_phase5_fields("procurementOrders", {"qty": value})
 
 
 def test_every_mapped_dropdown_option():

@@ -406,6 +406,18 @@ def list_managed_users(ident=Depends(role("ADMIN")), db: DBSession = Depends(get
     ).where(TenantMembership.tenant_id == ident["tenant"].id).order_by(User.created_at)).all()
     return {"items": [managed_user_view(user, membership) for user, membership in rows]}
 
+@app.get("/api/v1/ptw/assignees")
+def list_ptw_assignees(ident=Depends(role("ADMIN", "SAFETY_OFFICER")), db: DBSession = Depends(get_db)):
+    rows = db.execute(select(User, TenantMembership).join(
+        TenantMembership, TenantMembership.user_id == User.id
+    ).where(TenantMembership.tenant_id == ident["tenant"].id, User.is_active.is_(True))
+      .order_by(User.display_name, User.id)).all()
+    eligible = {"MANUFACTURER_ENGINEER", "QA_INSPECTOR", "THIRD_PARTY_INSPECTOR"}
+    return {"items": [{"id": user.id, "fullName": user.display_name or user.email,
+                       "role": membership.role if membership.role in eligible else
+                       sorted(set(membership.extra_roles or []) & eligible)[0]} for user, membership in rows
+                      if has_role(membership.role, membership.extra_roles, eligible)]}
+
 @app.post("/api/v1/admin/users", status_code=201)
 def create_managed_user(body: ManagedUserInput, response: Response, ident=Depends(role("ADMIN")), db: DBSession = Depends(get_db)):
     email = body.email.strip().lower()

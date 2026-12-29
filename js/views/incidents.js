@@ -208,7 +208,6 @@ const ViewIncidents = globalThis.ViewIncidents = (() => {
   function openAddModal() {
     const workOrders = WorkOrders.all();
     const projects   = DB.all('projects');
-    const today      = new Date().toISOString().slice(0, 10);
 
     const woOptions = workOrders.map(w =>
       `<option value="${w.id}">${w.workOrderCode}</option>`
@@ -344,11 +343,13 @@ const ViewIncidents = globalThis.ViewIncidents = (() => {
 
     if (!Auth.canDo('manageSafety')) { toast('Permission denied', 'danger'); return; }
     const lostDays = document.getElementById('inc-losttime')?.value;
-    if (!Number.isFinite(Date.parse(date)) || Date.parse(date) > Date.now() ||
+    // datetime-local is interpreted in the browser's local timezone.
+    const incidentTime = Date.parse(date);
+    if (!Number.isFinite(incidentTime) || incidentTime > Date.now() ||
         (type === 'LOST_TIME' && SEVERITIES.indexOf(severity) < 2)) {
       toast('Enter a past incident time and high or critical severity for lost-time incidents', 'danger'); return;
     }
-    if (!projId || date > new Date().toISOString().slice(0, 10) ||
+    if (!projId ||
         (lostDays && (!Number.isFinite(Number(lostDays)) || Number(lostDays) < 0)) ||
         (type === 'LOST_TIME' && !(Number(lostDays) > 0))) {
       toast('Select a project and valid incident date and lost time', 'danger'); return;
@@ -372,7 +373,7 @@ const ViewIncidents = globalThis.ViewIncidents = (() => {
       projectId:           projId,
       workOrderId:         woId,
       location:            location || null,
-      reportedAt:        new Date(date).toISOString(),
+      reportedAt:        new Date(incidentTime).toISOString(),
       reportedById:        u.id,
       injuredPersonName:   INJURED_TYPES.includes(type) ? injured : null,
       severity,

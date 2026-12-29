@@ -227,7 +227,7 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
     const proj = _activeProject;
 
     let visible = 0;
-    document.querySelectorAll('[id^="qr-card-"]').forEach(card => {
+    document.querySelectorAll('.card[id^="qr-card-"]').forEach(card => {
       const matchSearch = !q
         || card.dataset.tag.includes(q)
         || card.dataset.serial.includes(q)

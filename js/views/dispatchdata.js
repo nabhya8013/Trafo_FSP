@@ -495,7 +495,7 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
         <input class="form-control er-dt"    type="datetime-local" title="Date & time" value="${_toLocalInput(er.datetime)}">
         <input class="form-control er-day"   type="number" step="any" min="0" placeholder="km today"      title="Distance travelled this day (km)" value="${er.distanceDayKm ?? ''}">
         <input class="form-control er-cum"   type="number" step="any" min="0" placeholder="km cumulative" title="Cumulative distance (km)"          value="${er.distanceCumKm ?? ''}">
-        <input class="form-control er-press" type="number" step="any" min="0" placeholder="PSI" title="Pressure value (PSI)" value="${er.pressurePsi ?? (er.pressureKpa != null ? Number((er.pressureKpa / 6.894757293).toFixed(5)) : '')}">
+        <input class="form-control er-press" type="number" step="0.1" min="2" max="7" placeholder="PSI" title="En-route pressure must be 2–7 PSI, to one decimal place" value="${er.pressurePsi ?? (er.pressureKpa != null ? Number((er.pressureKpa / 6.894757293).toFixed(1)) : '')}">
         <input class="form-control er-photo" type="text" placeholder="Photo ref." title="Photographic record reference" value="${esc(er.photoRef || '')}">
         <input class="er-file" type="file" accept="image/jpeg,image/png" aria-label="Pressure reading photo">
         <button type="button" class="btn btn-ghost btn-sm" title="Remove" data-csp-onclick="${sealDelegatedAction`this.closest('.fdd-er-row').remove()`}">✕</button>
@@ -573,10 +573,9 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
           distanceDayKm: num('.er-day'),
           distanceCumKm: num('.er-cum'),
           pressurePsi:   num('.er-press'),
-          pressureKpa:   num('.er-press') == null ? null : num('.er-press') * 6.894757293,
           photoRef:      row.querySelector('.er-photo').value.trim() || null,
         };
-      }).filter(er => er.datetime || er.distanceDayKm !== null || er.distanceCumKm !== null || er.pressureKpa !== null || er.photoRef || er.photoData),
+      }).filter(er => er.datetime || er.distanceDayKm !== null || er.distanceCumKm !== null || er.pressurePsi !== null || er.photoRef || er.photoData),
       // Shock recorder
       shockRecorderSerial: v('fdd-sr-serial'),
       shockRecorderStart:  v('fdd-sr-start') ? new Date(v('fdd-sr-start')).toISOString() : null,

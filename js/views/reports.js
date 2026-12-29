@@ -46,6 +46,8 @@ const ViewReports = globalThis.ViewReports = (() => {
     const txIds = new Set(workOrders.map(w => w.transformerId));
     const projectIds = new Set(sc.transformers.filter(t => txIds.has(t.id)).map(t => t.projectId));
     workOrders.forEach(w => { if (w.projectId) projectIds.add(w.projectId); });
+    // A project-only filter includes the project even before work orders exist.
+    if (project && !status && !from && !to) projectIds.add(project);
     const steps = sc.steps.filter(s => woIds.has(s.workOrderId));
     const stepIds = new Set(steps.map(s => s.id));
     return {

@@ -265,8 +265,8 @@ const ViewTankCheck = globalThis.ViewTankCheck = (() => {
       { label: `${typeMeta(c.checkType).label} — ${t?.tagNumber || id}` },
     ]);
 
-    const row = (label, value) =>
-      `<div class="settings-row"><span class="text-muted">${label}</span><span>${value ?? '—'}</span></div>`;
+    const row = (label, value, html = false) =>
+      `<div class="settings-row"><span class="text-muted">${label}</span><span>${html ? value : esc(value ?? '—')}</span></div>`;
 
     renderMain(`
       <div class="page-header">
@@ -301,9 +301,9 @@ const ViewTankCheck = globalThis.ViewTankCheck = (() => {
           <div class="settings-info-list">
             ${row('Shock Recorder Removed', c.shockRecorderRemoved ? '✅ Yes' : '❌ No')}
             ${row('Shock Recorder Reading', c.shockRecorderReading)}
-            ${row('Overall Status', statusBadge(c.overallStatus || 'PENDING'))}
+            ${row('Overall Status', statusBadge(esc(c.overallStatus || 'PENDING')), true)}
             ${row('Conducted By', actor?.fullName)}
-            ${row('Work Order', wo ? `<span class="csp-style-66fca6d96a">${wo.workOrderCode}</span>` : null)}
+            ${row('Work Order', wo ? `<span class="csp-style-66fca6d96a">${esc(wo.workOrderCode)}</span>` : '—', true)}
           </div>
         </div>
 
@@ -323,7 +323,7 @@ const ViewTankCheck = globalThis.ViewTankCheck = (() => {
           <h3 class="card-title">Notes & Observations</h3>
           <div class="csp-style-45d2bbbf1c">
             ${c.observations ? `<p class="csp-style-3b50630a42">${esc(c.observations)}</p>` : `<p class="text-muted text-sm">No observations recorded</p>`}
-            ${c.deviationNoted ? `<div class="alert alert-warning csp-style-8c40c9a553">⚠ Deviation noted: ${c.deviationNoted}</div>` : ''}
+            ${c.deviationNoted ? `<div class="alert alert-warning csp-style-8c40c9a553">⚠ Deviation noted: ${esc(c.deviationNoted)}</div>` : ''}
           </div>
         </div>
 
@@ -371,7 +371,7 @@ const ViewTankCheck = globalThis.ViewTankCheck = (() => {
           <label for="tc-f-transformer">Transformer *</label>
           <select id="tc-f-transformer" data-field="transformerId" data-csp-onchange="${sealDelegatedAction`ViewTankCheck._loadWOs(this.value)`}">
             <option value="">Select transformer…</option>
-            ${transformers.map(t => `<option value="${t.id}" ${t.id===transformerId?'selected':''}>${t.tagNumber} — ${t.serialNumber}</option>`).join('')}
+            ${transformers.map(t => `<option value="${esc(t.id)}" ${t.id===transformerId?'selected':''}>${esc(t.tagNumber)} — ${esc(t.serialNumber)}</option>`).join('')}
           </select>
         </div>
         <div class="form-group">
@@ -386,7 +386,7 @@ const ViewTankCheck = globalThis.ViewTankCheck = (() => {
           <label for="tc-f-wo">Work Order</label>
           <select id="tc-f-wo" data-field="workOrderId">
             <option value="">Select work order…</option>
-            ${workOrders.map(w => `<option value="${w.id}">${w.workOrderCode}</option>`).join('')}
+            ${workOrders.map(w => `<option value="${esc(w.id)}">${esc(w.workOrderCode)}</option>`).join('')}
           </select>
         </div>
         <div class="form-group">
@@ -552,7 +552,7 @@ const ViewTankCheck = globalThis.ViewTankCheck = (() => {
     const sel = document.getElementById('tc-f-wo');
     if (!sel) return;
     sel.innerHTML = '<option value="">Select work order…</option>' +
-      wos.map(w => `<option value="${w.id}">${w.workOrderCode}</option>`).join('');
+      wos.map(w => `<option value="${esc(w.id)}">${esc(w.workOrderCode)}</option>`).join('');
   }
 
   function openEdit(id) {
@@ -560,45 +560,44 @@ const ViewTankCheck = globalThis.ViewTankCheck = (() => {
     if (!c) return;
     openAdd(c.transformerId);
     // Pre-fill
-    setTimeout(() => {
-      const f = (fid, val) => { const el = document.getElementById(fid); if (el) el.value = val ?? ''; };
-      f('tc-f-transformer', c.transformerId);
-      f('tc-f-type', c.checkType);
-      f('tc-f-wo', c.workOrderId);
-      f('tc-f-date', c.checkDate?.slice(0,10));
-      f('tc-f-oltc', c.oltcCondition);
-      f('tc-f-pressure', c.pressureKPa);
-      f('tc-f-cftir', c.cftIrValue);
-      f('tc-f-dewpoint', c.dewPointCelsius);
-      f('tc-f-gaspressure', c.gasPressureKPa);
-      f('tc-f-ambtemp', c.ambientTempC);
-      f('tc-f-humidity', c.humidityPct);
-      f('tc-f-bdv', c.oilBdvKV);
-      f('tc-f-ppm', c.oilPpmMoisture);
-      f('tc-f-shockreading', c.shockRecorderReading);
-      f('tc-f-status', c.overallStatus);
-      f('tc-f-actor', c.conductedById);
-      f('tc-f-obs', c.observations);
-      f('tc-f-deviation', c.deviationNoted);
-      const cb = document.getElementById('tc-f-shockremoved'); if (cb) cb.checked = !!c.shockRecorderRemoved;
-      // IIC-001 checklist prefill (R1 review, Section 08)
-      _toggleIic();
-      if (c.iicResults) {
-        Object.entries(c.iicResults).forEach(([iid, res]) => {
-          f('tc-iic-r-' + iid, res.r);
-          f('tc-iic-n-' + iid, res.note);
-        });
-      }
-      f('tc-iic-corefr', c.iicCoreFrameIrMOhm);
-      f('tc-iic-frtank', c.iicFrameTankIrMOhm);
-      f('tc-iic-earthcont', c.iicCoreEarthCont);
-      document.querySelector('#modal-body button.btn-primary').onclick = () => ViewTankCheck.save(id);
-      _loadWOs(c.transformerId);
-      document.getElementById('tc-f-wo').value = c.workOrderId || '';
-    }, 50);
+    const f = (fid, val) => { const el = document.getElementById(fid); if (el) el.value = val ?? ''; };
+    f('tc-f-transformer', c.transformerId);
+    f('tc-f-type', c.checkType);
+    f('tc-f-wo', c.workOrderId);
+    f('tc-f-date', c.checkDate?.slice(0,10));
+    f('tc-f-oltc', c.oltcCondition);
+    f('tc-f-pressure', c.pressureKPa);
+    f('tc-f-cftir', c.cftIrValue);
+    f('tc-f-dewpoint', c.dewPointCelsius);
+    f('tc-f-gaspressure', c.gasPressureKPa);
+    f('tc-f-ambtemp', c.ambientTempC);
+    f('tc-f-humidity', c.humidityPct);
+    f('tc-f-bdv', c.oilBdvKV);
+    f('tc-f-ppm', c.oilPpmMoisture);
+    f('tc-f-shockreading', c.shockRecorderReading);
+    f('tc-f-status', c.overallStatus);
+    f('tc-f-actor', c.conductedById);
+    f('tc-f-obs', c.observations);
+    f('tc-f-deviation', c.deviationNoted);
+    const cb = document.getElementById('tc-f-shockremoved'); if (cb) cb.checked = !!c.shockRecorderRemoved;
+    // IIC-001 checklist prefill (R1 review, Section 08)
+    _toggleIic();
+    if (c.iicResults) {
+      Object.entries(c.iicResults).forEach(([iid, res]) => {
+        f('tc-iic-r-' + iid, res.r);
+        f('tc-iic-n-' + iid, res.note);
+      });
+    }
+    f('tc-iic-corefr', c.iicCoreFrameIrMOhm);
+    f('tc-iic-frtank', c.iicFrameTankIrMOhm);
+    f('tc-iic-earthcont', c.iicCoreEarthCont);
+    document.querySelector('#modal-body button.btn-primary').dataset.editId = id;
+    _loadWOs(c.transformerId);
+    document.getElementById('tc-f-wo').value = c.workOrderId || '';
   }
 
   function save(existingId) {
+    existingId ||= document.querySelector('#modal-body button.btn-primary')?.dataset.editId;
     if (!Auth.canDo('accessTesting')) { toast('Insufficient permissions', 'danger'); return; }
     const g = id => document.getElementById(id);
     const num = id => { const v = g(id)?.value; return v !== '' && v != null ? parseFloat(v) : null; };

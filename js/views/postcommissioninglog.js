@@ -444,23 +444,19 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
     }[v];
     if (show) {
       const el = document.getElementById(`pcl-sec-${show}`);
-      if (el) el.style.display = '';
+      if (el) el.style.display = 'block';
     }
     // warranty: wire up auto-compute
     if (v === 'WARRANTY_MILESTONE') {
-      setTimeout(() => {
-        const mEl = document.getElementById('pcl-wm-months');
-        const sEl = document.getElementById('pcl-wm-start');
-        const eEl = document.getElementById('pcl-wm-expiry');
-        if (mEl && sEl && eEl) {
-          const compute = () => {
-            const d = _warrantyDate(sEl.value, mEl.value);
-            if (d) eEl.value = d;
-          };
-          mEl.addEventListener('change', compute);
-          sEl.addEventListener('change', compute);
-        }
-      }, 50);
+      const mEl = document.getElementById('pcl-wm-months');
+      const sEl = document.getElementById('pcl-wm-start');
+      const eEl = document.getElementById('pcl-wm-expiry');
+      if (mEl && sEl && eEl) {
+        const compute = () => { eEl.value = _warrantyDate(sEl.value, mEl.value) || ''; };
+        mEl.oninput = mEl.onchange = compute;
+        sEl.oninput = sEl.onchange = compute;
+        compute();
+      }
     }
   }
 

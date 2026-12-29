@@ -703,9 +703,9 @@ const ViewTapChanger = globalThis.ViewTapChanger = (() => {
     const oilFields   = document.getElementById('oe-oil-fields');
     const maintFields = document.getElementById('oe-maint-fields');
 
-    if (wearFields)  wearFields.style.display  = type === 'CONTACT_WEAR_CHECK' ? '' : 'none';
-    if (oilFields)   oilFields.style.display   = type === 'OIL_SAMPLE'         ? '' : 'none';
-    if (maintFields) maintFields.style.display = type === 'MAINTENANCE'        ? '' : 'none';
+    if (wearFields)  wearFields.style.display  = type === 'CONTACT_WEAR_CHECK' ? 'block' : 'none';
+    if (oilFields)   oilFields.style.display   = type === 'OIL_SAMPLE'         ? 'block' : 'none';
+    if (maintFields) maintFields.style.display = type === 'MAINTENANCE'        ? 'block' : 'none';
   }
 
   /* ── Create log entry ────────────────────────────────────────────────── */

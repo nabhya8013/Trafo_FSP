@@ -393,6 +393,20 @@ def test_shift_handover_is_taken_over_by_the_named_person(api):
     ok(api.update("sm", row, "ACKNOWLEDGED", acknowledgedAt=NOW))
 
 
+def test_shift_handover_acknowledgment_stamp_is_bound_and_locked(api):
+    payload = {"handingOverById": "@me", "takingOverById": "@sm", "workCompleted": "x"}
+    refused(api.create("me", "shiftHandovers", "DRAFT", {**payload, "acknowledgedById": "@me"}))
+    row = ok(api.update("me", ok(api.create("me", "shiftHandovers", "DRAFT", payload)), "HANDED_OVER"))
+    refused(api.update("sm", row, acknowledgedById="@me"))
+    refused(api.update("me", row, "ACKNOWLEDGED", acknowledgedById="@me", acknowledgedAt=NOW))
+    refused(api.update("me2", row, "ACKNOWLEDGED", acknowledgedById="@me2", acknowledgedAt=NOW))
+    refused(api.update("sm", row, "ACKNOWLEDGED", acknowledgedById="@me2", acknowledgedAt=NOW))
+    row = ok(api.update("sm", row, "ACKNOWLEDGED", acknowledgedById="@sm", acknowledgedAt=NOW))
+    assert row["payload"]["acknowledgedById"] == api.world.ids["sm"]
+    refused(api.update("sm", row, acknowledgedById="@me2"))
+    refused(api.update("admin", row, acknowledgedById=None))
+
+
 def test_expired_permit_cannot_be_issued(api):
     row = ok(api.create("so", "permit_to_work", "DRAFT", {"hazardType": ["HV"], "validTo": "2020-01-01T00:00:00Z"}))
     refused(api.update("so2", row, "ISSUED"))

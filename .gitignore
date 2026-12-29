@@ -1,6 +1,8 @@
 # Dependencies
 node_modules/
 frontend-dist/
+artifacts/phase5/
+__pycache__/
 
 # OS / editor noise
 .DS_Store

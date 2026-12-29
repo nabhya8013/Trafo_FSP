@@ -19,7 +19,7 @@ function setup(file, values = {}, records = {}) {
   const find = (table, id) => records[table]?.find(r => r.id === id);
   const write = (...args) => { writes.push(args); throw STOP; };
   const ctx = {
-    document: { getElementById: element, querySelectorAll: () => [] },
+    document: { getElementById: element, querySelector: () => null, querySelectorAll: () => [] },
     DB: { find, all: t => records[t] || [], filter: (t, fn) => (records[t] || []).filter(fn), insert: write, update: write },
     Auth: { can: () => true, canDo: () => true, currentUser: () => ({ id: 'reviewer' }),
       created: () => false, refuseMove: () => false },

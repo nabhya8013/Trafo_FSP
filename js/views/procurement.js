@@ -235,6 +235,7 @@ const ViewProcurement = globalThis.ViewProcurement = (() => {
       const nexts = STATUS_FLOW[po.status] || [];
       const progressNext = nexts.find(s => s !== 'CANCELLED');
       const canCancel    = nexts.includes('CANCELLED') && canManage;
+      const qty = po.qty ?? po.items?.[0]?.qty;
       const isOverdue    = po.status === 'ORDERED' && po.requiredDate && new Date(po.requiredDate) < new Date();
 
       return `<tr ${isOverdue ? 'style="background:rgba(239,68,68,0.05)"' : ''}>
@@ -246,8 +247,8 @@ const ViewProcurement = globalThis.ViewProcurement = (() => {
         <td class="csp-style-a726b01e4d">${projectName(po.projectId)}</td>
         <td class="csp-style-a726b01e4d">${CATEGORY_LABELS[po.category] || po.category}</td>
         <td class="csp-style-a726b01e4d">${po.supplierName || '—'}</td>
-        <td class="csp-style-f152aa97d5">${(po.qty || po.items?.[0]?.qty) ? `${Number(po.qty || po.items[0].qty).toLocaleString('en-IN')} ${po.unit || po.items?.[0]?.unit || ''}` : '—'}</td>
-        <td class="csp-style-7b287df0b1">${po.totalAmount ? formatINR(po.totalAmount) : '—'}</td>
+        <td class="csp-style-f152aa97d5">${qty != null ? `${Number(qty).toLocaleString('en-IN')} ${po.unit || po.items?.[0]?.unit || ''}` : '—'}</td>
+        <td class="csp-style-7b287df0b1">${po.totalAmount != null ? formatINR(po.totalAmount) : '—'}</td>
         <td>
           <span class="badge ${STATUS_BADGE[po.status] || 'badge-secondary'} csp-style-652db75ef3">
             ${po.status}
@@ -378,7 +379,7 @@ const ViewProcurement = globalThis.ViewProcurement = (() => {
         </div>
         <div class="form-group">
           <label for="po-qty" class="form-label">Quantity</label>
-          <input id="po-qty" type="number" min="0" step="any" class="form-control" value="${po?.qty || ''}"
+          <input id="po-qty" type="number" min="0" step="any" class="form-control" value="${po?.qty ?? ''}"
             data-csp-oninput="${sealDelegatedAction`ViewProcurement.updateTotal()`}">
         </div>
         <div class="form-group">
@@ -388,12 +389,12 @@ const ViewProcurement = globalThis.ViewProcurement = (() => {
         <div class="form-group">
           <label for="po-unit-rate" class="form-label">Unit Rate (₹)</label>
           <input id="po-unit-rate" type="number" min="0" step="any" class="form-control"
-            value="${po?.unitRate || ''}"
+            value="${po?.unitRate ?? ''}"
             data-csp-oninput="${sealDelegatedAction`ViewProcurement.updateTotal()`}">
         </div>
         <div class="form-group">
           <label for="po-total" class="form-label">Total Amount (₹)</label>
-          <input id="po-total" readonly type="number" min="0" step="any" class="form-control" value="${po?.totalAmount || ''}">
+          <input id="po-total" readonly type="number" min="0" step="any" class="form-control" value="${po?.totalAmount ?? ''}">
         </div>
         <div class="form-group">
           <label for="po-raised-date" class="form-label">Raised Date</label>
@@ -447,7 +448,8 @@ const ViewProcurement = globalThis.ViewProcurement = (() => {
       DB.all('procurementOrders').some(p => p.id !== poId && p.projectId === proj && String(p.invoiceRef || '').toLowerCase() === invoice.toLowerCase()))) {
       toast('Enter a valid, unique invoice number', 'error'); return;
     }
-    if (negQty < 0 || negRate < 0 || negTotal < 0) { toast('Quantity, rate and total cannot be negative', 'error'); return; }
+    if (negQty <= 0) { toast('Quantity must be greater than zero', 'error'); return; }
+    if (negRate < 0 || negTotal < 0) { toast('Rate and total cannot be negative', 'error'); return; }
 
     const user = Auth.currentUser();
     const isEdit = !!poId;
@@ -457,9 +459,9 @@ const ViewProcurement = globalThis.ViewProcurement = (() => {
       projectId:        proj,
       category:         document.getElementById('po-category')?.value || 'CONSUMABLES',
       supplierName:           document.getElementById('po-supplierName')?.value.trim() || '',
-      qty:         parseFloat(document.getElementById('po-qty')?.value) || null,
+      qty:         Number.isFinite(negQty) ? negQty : null,
       unit:             document.getElementById('po-unit')?.value || 'nos',
-      unitRate:         parseFloat(document.getElementById('po-unit-rate')?.value) || null,
+      unitRate:         Number.isFinite(negRate) ? negRate : null,
       totalAmount:      Number.isFinite(negQty) && Number.isFinite(negRate) ? Math.round(negQty * negRate * 100) / 100 : null,
       currency:         'INR',
       orderDate:       document.getElementById('po-raised-date')?.value || todayStr(),
