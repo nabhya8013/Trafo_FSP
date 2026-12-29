@@ -148,7 +148,7 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
     return docs.map(d => {
       const proj   = d.projectId   ? Projects.find(d.projectId)       : null;
       const fileRef = d.fileReference
-        ? `<span class="font-mono csp-style-2e62f17f77">${esc(d.fileReference)}</span>`
+        ? `<span class="font-mono csp-style-2e62f17f77">${esc(d.fileReference)}</span>${d.fileData?.startsWith('data:') ? ` <button class="btn btn-outline btn-sm" data-csp-onclick="${sealDelegatedAction`ViewDocuments.downloadFile('${d.id}')`}">Download</button>` : ''}`
         : '<span class="csp-style-e5242a0e2c">—</span>';
 
       return `<tr>
@@ -449,10 +449,10 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
                value="${v.issueDate ? v.issueDate.slice(0, 10) : new Date().toISOString().slice(0, 10)}">
       </div>
       <div class="form-group">
-        <label for="doc-f-fileref" class="form-label">File Reference</label>
-        <input class="form-control" id="doc-f-fileref"
-               value="${v.fileReference || ''}"
-               placeholder="Filename or share path, e.g. \\\\server\\docs\\drawing.pdf">
+        <label for="doc-f-file" class="form-label">${d ? 'Replace file (optional)' : 'Document file *'}</label>
+        <input class="form-control" id="doc-f-file" type="file" ${d ? '' : 'required'}
+               accept=".pdf,.docx,.xlsx,.txt,.png,.jpg,.jpeg,.webp">
+        ${d?.fileReference ? `<small>Current file ${esc(d.fileReference)}</small>` : ''}
       </div>
       <div class="form-group">
         <label for="doc-f-tags" class="form-label">Tags</label>
@@ -486,7 +486,6 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
       reviewedById:  document.getElementById('doc-f-reviewer')?.value         || null,
       approvedById:  document.getElementById('doc-f-approver')?.value         || null,
       issueDate:     document.getElementById('doc-f-issuedate')?.value        || null,
-      fileReference: document.getElementById('doc-f-fileref')?.value?.trim()  || null,
       tags:          document.getElementById('doc-f-tags')?.value?.trim()     || null,
       description:   document.getElementById('doc-f-desc')?.value?.trim()     || null,
     };
@@ -503,10 +502,25 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
   }
 
   /* ── Create document ──────────────────────────────────────────────────── */
-  function createDocument() {
+  async function selectedFile() {
+    const file = document.getElementById('doc-f-file')?.files?.[0];
+    if (!file) return null;
+    try {
+      const attachment = await Attachments.read(file);
+      return { fileReference: attachment.name, fileData: attachment.dataUrl };
+    } catch (error) { toast(error.message, 'danger'); throw error; }
+  }
+
+  async function createDocument() {
     if (!canWrite()) { toast('You do not have permission to add documents', 'danger'); return; }
     const u    = Auth.currentUser();
     const data = collectForm();
+    let file;
+    if (document.getElementById('doc-f-file')?.files?.length) {
+      try { file = await selectedFile(); } catch (_) { return; }
+    }
+    if (!file) { toast('Select a document file', 'danger'); return; }
+    Object.assign(data, file);
     if (!data.title)       { toast('Title is required', 'danger'); return; }
     if (!data.preparedById){ toast('Prepared By is required', 'danger'); return; }
     if (!OPEN_STATUSES.includes(data.status)) { toast('A new document starts as DRAFT or UNDER REVIEW', 'danger'); return; }
@@ -537,13 +551,18 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
   }
 
   /* ── Update document ──────────────────────────────────────────────────── */
-  function updateDocument(id) {
+  async function updateDocument(id) {
     if (!canWrite()) { toast('You do not have permission to edit documents', 'danger'); return; }
     const u    = Auth.currentUser();
     const prev = DB.find('documents', id);
     if (!prev) { toast('Document not found', 'danger'); return; }
 
     let patch = collectForm();
+    let file;
+    if (document.getElementById('doc-f-file')?.files?.length) {
+      try { file = await selectedFile(); } catch (_) { return; }
+    }
+    if (file) Object.assign(patch, file);
     if (!patch.title) { toast('Title is required', 'danger'); return; }
     if (!statusChoices(prev).includes(patch.status)) { toast('You cannot set this status', 'danger'); return; }
     if (!isApprover() && (patch.approvedById || null) !== (_opened.approvedById || null)) {
@@ -552,6 +571,7 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
 
     // Supersede flow: if revision changed, mark old as SUPERSEDED and create new
     if (patch.revision && patch.revision !== (prev.revision || 'A')) {
+      if (!file && !prev.fileData?.startsWith('data:')) { toast('Select a file for the new revision', 'danger'); return; }
       if (!NEXT_STATUSES[prev.status]?.includes('SUPERSEDED')) {
         toast('This revision was already replaced. Open the latest revision instead.', 'danger'); return;
       }
@@ -561,6 +581,7 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
 
       const newDoc = DB.insert('documents', {
         ...patch,
+        ...(!file ? { fileReference: prev.fileReference, fileData: prev.fileData } : {}),
         docCode: prev.docCode,
         // A revision is a new document: it needs its own review and approval.
         status:       'DRAFT',
@@ -598,6 +619,19 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
   }
 
   /* ── Delete document ──────────────────────────────────────────────────── */
+  function downloadFile(id) {
+    const doc = DB.find('documents', id);
+    const match = /^data:([^;,]+);base64,(.*)$/s.exec(doc?.fileData || '');
+    if (!match) { toast('File is not available on this device', 'warning'); return; }
+    const bytes = Uint8Array.from(atob(match[2]), c => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: match[1] }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = doc.fileReference || 'document';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function deleteDocument(id) {
     if (!Auth.can(['ADMIN'])) { toast('Only admins can delete documents', 'danger'); return; }
     const d = DB.find('documents', id);
@@ -673,6 +707,7 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
     createDocument,
     openEditModal,
     updateDocument,
+    downloadFile,
     deleteDocument,
     exportRegister,
   };

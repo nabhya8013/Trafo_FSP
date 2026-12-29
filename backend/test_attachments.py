@@ -242,7 +242,7 @@ def test_webp_is_checked_by_content(world):
     webp = b"RIFF\x10\x00\x00\x00WEBPVP8 data"
     attach(world.creator, world.record(), webp, mime="image/webp", filename="photo.webp")
     fake = b"RIFF\x10\x00\x00\x00WAVEfmt data"
-    attachment_id = init(world.creator, world.record(), fake, mime="image/webp").json()["id"]
+    attachment_id = init(world.creator, world.record(), fake, mime="image/webp", filename="photo.webp").json()["id"]
     assert code(send(world.creator, attachment_id, fake, "image/webp")) == "FILE_SIGNATURE_MISMATCH"
 
 
@@ -277,14 +277,104 @@ def test_simultaneous_duplicate_uploads_are_harmless(world):
 
 def test_filename_cannot_leave_the_upload_folder(world):
     root = Path(attachments.settings.upload_dir).resolve()
-    for filename, expected in [("..", "file"), ("../../evil.png", "evil.png"), ("..\\..\\evil.png", "evil.png"),
-                               ("a\r\nb.png", "ab.png")]:
+    for filename in ("..", "../../evil.png", "..\\..\\evil.png", "a\r\nb.png"):
         owner = world.record()
-        attachment_id = attach(world.creator, owner, filename=filename)
-        assert listing(world.creator, owner).json()["items"][0]["filename"] == expected
-        path = stored_file(attachment_id)
-        assert path.is_relative_to(root) and path.read_bytes() == PNG
-        assert [item.name for item in path.parent.iterdir()] == [path.name]
+        assert code(init(world.creator, owner, filename=filename)) == "INVALID_FILENAME"
+    assert code(init(world.creator, world.record(), filename="photo.pdf")) == "INVALID_EXTENSION"
+    path = stored_file(attach(world.creator, world.record()))
+    assert path.is_relative_to(root) and path.read_bytes() == PNG
+
+
+def test_mime_audit_and_safe_delete(world):
+    from app.models import AuditEvent
+    from sqlalchemy import select
+
+    owner = world.record()
+    aid = init(world.creator, owner).json()["id"]
+    assert code(send(world.creator, aid, mime="image/jpeg")) == "MIME_MISMATCH"
+    assert send(world.creator, aid).status_code == 200
+    url = f"/api/v1/attachments/{aid}"
+    assert world.outsider.delete(url).status_code == 404
+    assert world.viewer.delete(url).status_code == 403
+    assert world.creator.get(url + "/download").status_code == 200
+    assert world.creator.delete(url).json()["state"] == "DELETED"
+    assert world.creator.delete(url).status_code == 200
+    assert world.creator.get(url + "/download").status_code == 404
+    assert send(world.creator, aid).status_code == 404
+    assert listing(world.creator, owner).json()["items"] == []
+    with SessionLocal() as db:
+        actions = db.scalars(select(AuditEvent.action).where(AuditEvent.entity_id == aid)).all()
+        assert sorted(actions) == ["attachment.delete", "attachment.download", "attachment.upload"]
+    referenced = attach(world.creator, world.record({"photo": marker(PNG)}))
+    assert code(world.creator.delete(f"/api/v1/attachments/{referenced}")) == "ATTACHMENT_REFERENCED"
+
+
+def test_real_office_files_upload_and_download(world):
+    sources = Path(__file__).resolve().parents[1] / "requirements" / "sources"
+    cases = [
+        ("system-analysis.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("gap-register.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ]
+    for name, mime in cases:
+        data = (sources / name).read_bytes()
+        aid = attach(world.creator, world.record(), data, mime=mime, filename=name)
+        response = world.creator.get(f"/api/v1/attachments/{aid}/download")
+        assert response.status_code == 200 and response.content == data
+        assert not attachments.valid_attachment_signature(b"PKinvalid", mime)
+
+
+def test_supplied_source_documents_round_trip(world):
+    sources = Path(__file__).resolve().parents[1] / "requirements" / "sources"
+    for name, mime in [
+        ("gap-register.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        ("system-analysis.pdf", "application/pdf"),
+        ("system-analysis.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("field-by-field-report.pdf", "application/pdf"),
+        ("field-by-field-report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        ("field-validation-specification.pdf", "application/pdf"),
+    ]:
+        data = (sources / name).read_bytes()
+        aid = attach(world.creator, world.record(), data, mime=mime, filename=name)
+        response = world.creator.get(f"/api/v1/attachments/{aid}/download")
+        assert response.status_code == 200 and sha256(response.content).digest() == sha256(data).digest()
+
+
+def test_office_rejects_unsafe_packages():
+    from io import BytesIO
+    from zipfile import ZipFile
+    from app.office_files import valid_office, PART_TYPES
+
+    part = "word/document.xml"
+    manifest = f'<Types><Override PartName="/{part}" ContentType="{PART_TYPES[part]}"/></Types>'
+    for extra_name, extra_data in [
+        ("word/_rels/document.xml.rels", '<Relationships><Relationship TargetMode="External"/></Relationships>'),
+        ("word/vbaProject.bin", "macro"), ("../escape", "bad"),
+    ]:
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            archive.writestr("[Content_Types].xml", manifest)
+            archive.writestr(part, "<document/>")
+            archive.writestr(extra_name, extra_data)
+        assert not valid_office(buffer.getvalue(), part)
+
+
+def test_scanning_blocks_infected_and_unavailable_uploads(world, monkeypatch):
+    aid = init(world.creator, world.record()).json()["id"]
+    for result, expected in (("infected", "MALWARE_DETECTED"), ("unavailable", "SCAN_UNAVAILABLE")):
+        monkeypatch.setattr(attachments, "scan_file", lambda *_args, result=result: result)
+        assert code(send(world.creator, aid)) == expected
+        assert not stored_file(aid).exists()
+    monkeypatch.setattr(attachments, "scan_file", lambda *_: "clean")
+    assert send(world.creator, aid).status_code == 200
+
+
+def test_deleted_reference_cannot_be_reintroduced(world):
+    owner = world.record()
+    aid = attach(world.creator, owner)
+    assert world.creator.delete(f"/api/v1/attachments/{aid}").status_code == 200
+    response = world.creator.patch(f"/api/v1/records/vacuumLogs/{owner}",
+                                   json={"base_version": 1, "payload": {"photo": marker(PNG)}})
+    assert code(response) == "ATTACHMENT_DELETED"
 
 
 def test_failed_write_leaves_no_partial_file(tmp_path, monkeypatch):

@@ -137,12 +137,15 @@ try {
   }, secondId);
   await synced(author, 'new records');
 
-  const doc = await author.evaluate(() => {
+  await author.evaluate(() => {
     ViewDocuments.render();
     ViewDocuments.openAddModal();
+  });
+  await author.locator('#doc-f-file').setInputFiles({ name: 'method.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nTest document') });
+  const doc = await author.evaluate(async () => {
     const offered = choices('doc-f-status');
     fill({ 'doc-f-title': 'Method statement', 'doc-f-status': 'UNDER_REVIEW', 'doc-f-preparer': Auth.currentUser().id });
-    submit('doc-form');
+    await ViewDocuments.createDocument();
     const rec = DB.all('documents')[0];
     ViewDocuments.openEditModal(rec.id);
     return { id: rec.id, offered, own: choices('doc-f-status') };

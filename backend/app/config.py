@@ -11,10 +11,13 @@ class Settings(BaseSettings):
     session_cookie_samesite: str = "lax"
     session_ttl_hours: int = 24
     frontend_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
-    max_attachment_bytes: int = 4 * 1024 * 1024
-    max_request_bytes: int = 10 * 1024 * 1024
-    allowed_attachment_mime_types: str = "application/pdf,image/jpeg,image/png,image/webp,text/plain"
+    max_attachment_bytes: int = 25 * 1024 * 1024
+    max_request_bytes: int = 26 * 1024 * 1024
+    allowed_attachment_mime_types: str = "application/pdf,image/jpeg,image/png,image/webp,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     upload_dir: str = "./data/attachments"
+    clamd_host: str = ""
+    clamd_port: int = 3310
+    clamd_timeout_seconds: float = 30
     smtp_host: str = ""
     smtp_port: int = 1025
     smtp_from: str = "no-reply@transformer-fsp.local"

@@ -638,10 +638,12 @@ def create_project(body: ProjectInput, ident=Depends(role(*PROJECT_WRITE_ROLES))
     db.add(ChangeLog(tenant_id=row.tenant_id, entity_type="project", entity_id=row.id, kind="create", version=1, payload=dump(row), actor_id=ident["user"].id)); audit(db, ident, "project.create", "project", row.id, {"guardrail": guard}); db.commit(); return dump(row)
 @app.patch("/api/v1/projects/{project_id}")
 def patch_project(project_id: str, body: ProjectPatch, ident=Depends(role(*PROJECT_WRITE_ROLES)), db: DBSession = Depends(get_db)):
-    row = db.scalar(select(Project).where(Project.id == project_id, Project.tenant_id == ident["tenant"].id, Project.deleted_at.is_(None)))
+    row = db.scalar(select(Project).where(Project.id == project_id, Project.tenant_id == ident["tenant"].id, Project.deleted_at.is_(None)).with_for_update())
     if not row: fail(404, "PROJECT_NOT_FOUND", "Project is outside scope")
     if body.base_version is not None and body.base_version != row.version: fail(409, "VERSION_CONFLICT", "Project was changed on the server", {"current": dump(row)})
     merged_payload = body.payload if body.payload is not None else row.payload
+    if attachments.references_deleted_file(db, row.tenant_id, "project", row.id, merged_payload):
+        fail(409, "ATTACHMENT_DELETED", "Upload the deleted file again before referencing it")
     guard = guard_intelligence(validate_project(merged_payload), ident, body.override_confirmations, body.override_reason)
     for key, value in body.model_dump(exclude_unset=True, exclude={"base_version", "override_confirmations", "override_reason"}).items(): setattr(row, key, value)
     persist_validation(row, guard); row.version += 1; db.flush(); db.add(ChangeLog(tenant_id=row.tenant_id, entity_type="project", entity_id=row.id, kind="update", version=row.version, payload=dump(row), actor_id=ident["user"].id)); audit(db, ident, "project.update", "project", row.id, {"guardrail": guard}); db.commit(); return dump(row)
@@ -667,7 +669,7 @@ def create_transformer(body: TransformerInput, ident=Depends(role(*TRANSFORMER_W
     db.add(ChangeLog(tenant_id=row.tenant_id, entity_type="transformer", entity_id=row.id, kind="create", version=1, payload=dump(row), actor_id=ident["user"].id)); audit(db, ident, "transformer.create", "transformer", row.id, {"guardrail": guard}); db.commit(); return dump(row)
 @app.patch("/api/v1/transformers/{transformer_id}")
 def patch_transformer(transformer_id: str, body: TransformerPatch, ident=Depends(role(*TRANSFORMER_WRITE_ROLES)), db: DBSession = Depends(get_db)):
-    row = db.scalar(select(Transformer).where(Transformer.id == transformer_id, Transformer.tenant_id == ident["tenant"].id, Transformer.deleted_at.is_(None)))
+    row = db.scalar(select(Transformer).where(Transformer.id == transformer_id, Transformer.tenant_id == ident["tenant"].id, Transformer.deleted_at.is_(None)).with_for_update())
     if not row: fail(404, "TRANSFORMER_NOT_FOUND", "Transformer is outside scope")
     if body.base_version is not None and body.base_version != row.version: fail(409, "VERSION_CONFLICT", "Transformer was changed on the server", {"current": dump(row)})
     if body.project_id is not None and not db.scalar(select(Project).where(
@@ -677,6 +679,8 @@ def patch_transformer(transformer_id: str, body: TransformerPatch, ident=Depends
     )):
         fail(404, "PROJECT_NOT_FOUND", "Project is outside scope")
     merged_payload = body.payload if body.payload is not None else row.payload
+    if attachments.references_deleted_file(db, row.tenant_id, "transformer", row.id, merged_payload):
+        fail(409, "ATTACHMENT_DELETED", "Upload the deleted file again before referencing it")
     guard = guard_intelligence(validate_transformer(merged_payload), ident, body.override_confirmations, body.override_reason)
     for key, value in body.model_dump(exclude_unset=True, exclude={"base_version", "override_confirmations", "override_reason"}).items(): setattr(row, key, value)
     persist_validation(row, guard); row.version += 1; db.flush(); db.add(ChangeLog(tenant_id=row.tenant_id, entity_type="transformer", entity_id=row.id, kind="update", version=row.version, payload=dump(row), actor_id=ident["user"].id)); audit(db, ident, "transformer.update", "transformer", row.id, {"guardrail": guard}); db.commit(); return dump(row)
@@ -780,6 +784,8 @@ def patch_record(record_type: str, record_id: str, body: RecordPatch, ident=Depe
     if body.base_version != row.version: fail(409, "VERSION_CONFLICT", "Record has changed", {"current": dump(row)})
     status = canonical_status(record_type, body.status) if body.status is not None else row.status
     payload = {**(row.payload or {}), **body.payload} if body.payload is not None else dict(row.payload or {})
+    if attachments.references_deleted_file(db, row.tenant_id, record_type, row.id, payload):
+        fail(409, "ATTACHMENT_DELETED", "Upload the deleted file again before referencing it")
     try:
         validate_payload(record_type, payload)
     except ValueError as exc:
@@ -992,6 +998,9 @@ def sync_push(batch: SyncBatch, ident=Depends(write_auth), db: DBSession = Depen
             result = reject("TRANSFORMER_REQUIRED")
 
         scope_changed = isinstance(row, Record) and (project_id != row.project_id or transformer_id != row.transformer_id)
+        if result is None and row and isinstance(payload, dict) and attachments.references_deleted_file(
+                db, tenant_id, op.entity_type, row.id, payload):
+            result = reject("ATTACHMENT_DELETED")
         if result is None and op.entity_type in ALLOWED_TYPES:
             if "status" in op.data:
                 op.data = {**op.data, "status": canonical_status(op.entity_type, op.data["status"])}
@@ -1108,3 +1117,7 @@ async def attachment_upload(attachment_id: str, request: Request, ident=Depends(
 @app.get("/api/v1/attachments/{attachment_id}/download")
 def attachment_download(attachment_id: str, ident=Depends(auth), db: DBSession=Depends(get_db)):
     return attachments.download_attachment(db, ident, attachment_id)
+
+@app.delete("/api/v1/attachments/{attachment_id}")
+def attachment_delete(attachment_id: str, ident=Depends(write_auth), db: DBSession=Depends(get_db)):
+    return attachments.delete_attachment(db, ident, attachment_id)

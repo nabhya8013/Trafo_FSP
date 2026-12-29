@@ -110,8 +110,15 @@ Photos, signatures and documents are held in the browser as `data:` URLs. Before
 a record is pushed, each one is replaced by the marker
 `tfsp-attachment:sha256:<hash>`; the file itself is then uploaded to
 `/api/v1/attachments` for that record. Other devices list and download the files
-and restore the markers. Files are limited to `MAX_ATTACHMENT_BYTES` (4 MB) and
-to PDF, JPEG, PNG, WebP and plain text, checked by content as well as by name.
+and restore the markers. Files are limited to `MAX_ATTACHMENT_BYTES` (25 MiB by default)
+and to PDF, JPEG, PNG, WebP, plain text, DOCX and XLSX. Names, extensions, declared
+types, content signatures, lengths and SHA-256 hashes are checked on the server.
+Office packages with external relationships, embedded objects or macros are rejected.
+Deletion is restricted to unreferenced files and recorded in the audit log.
+Production uploads require a private ClamAV daemon configured through `CLAMD_HOST`
+and `CLAMD_PORT`. Uploads fail closed if scanning is unavailable. Configure the
+daemon's stream limit to accommodate `MAX_ATTACHMENT_BYTES`. Development skips
+scanning when no host is configured.
 
 File contents are stored on disk under `UPLOAD_DIR`; PostgreSQL holds only their
 metadata. **Production needs a persistent disk there** (on Render, attach a disk

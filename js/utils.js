@@ -289,21 +289,25 @@ const ExportUtils = (() => {
    * @param {string[]}      headers  Column keys (also used as header row labels)
    * @param {string}        filename Output filename
    */
-  function csv(rows, headers, filename = 'export.csv') {
+  function csvText(rows, headers) {
     const escape = v => {
       if (v === null || v === undefined) return '';
       let s = String(v);
-      if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && !(s.trim() !== '' && isFinite(Number(s)))) s = "'" + s;
-      return s.includes(',') || s.includes('"') || s.includes('\n')
+      if (typeof v === 'string' && (/^[\t\r\n]/.test(s) || /^\s*[=+\-@]/.test(s)) && !(s.trim() !== '' && isFinite(Number(s)))) s = "'" + s;
+      return /[,"\r\n]/.test(s)
         ? '"' + s.replace(/"/g, '""') + '"'
         : s;
     };
     const lines = [
-      headers.join(','),
+      headers.map(escape).join(','),
       ...rows.map(r => headers.map(h => escape(r[h])).join(',')),
     ];
+    return lines.join('\r\n');
+  }
+
+  function csv(rows, headers, filename = 'export.csv') {
     const BOM = '\uFEFF';
-    const blob = new Blob([BOM + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([BOM + csvText(rows, headers)], { type: 'text/csv;charset=utf-8;' });
     _download(blob, filename);
   }
 
@@ -328,7 +332,7 @@ const ExportUtils = (() => {
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
   }
 
-  return { csv, json };
+  return { csv, csvText, json };
 })();
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -678,7 +682,7 @@ const KeyShortcut = (() => {
    ATTACHMENTS — file-to-base64 helper for offline document storage
    ══════════════════════════════════════════════════════════════════════════ */
 const Attachments = (() => {
-  const MAX_BYTES = 4 * 1024 * 1024; // 4 MB per file (localStorage friendly)
+  const MAX_BYTES = 25 * 1024 * 1024;
 
   /** Read a File/Blob as data URL. Rejects if oversized. */
   function read(file) {

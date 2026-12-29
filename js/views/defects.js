@@ -507,7 +507,8 @@ const ViewDefects = globalThis.ViewDefects = (() => {
   /* ── Export defects to CSV ────────────────────────────────────────────── */
   function exportCsv(woId) {
     const wo = WorkOrders.find(woId);
-    const rows = byWorkOrder(woId).map(d => ({
+    const defects = FilterChips.apply('defects_' + woId, byWorkOrder(woId), { severity: SEVERITIES, status: STATUSES });
+    const rows = defects.map(d => ({
       code:       d.defectCode,
       title:      d.title,
       severity:   d.severity,

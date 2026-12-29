@@ -9,7 +9,11 @@ globalThis.AttachmentSync = (() => {
   const MARKER_RE = /^tfsp-attachment:sha256:([0-9a-f]{64})$/;
   // A note such as "data: see sheet 3, row 2" is text, not a file.
   const DATA_URL_RE = /^data:([\w.+-]+\/[\w.+-]+)?((?:;[^;,]*)*),/i;
-  const EXTENSIONS = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf', 'text/plain': 'txt' };
+  const EXTENSIONS = {
+    'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf', 'text/plain': 'txt',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  };
 
   const codedError = (code, message, extra) => Object.assign(new Error(message), { code }, extra);
 
@@ -58,11 +62,18 @@ globalThis.AttachmentSync = (() => {
 
   /** The name stored beside the file, else the field it was found in. */
   function filenameFor(parent, path, mime) {
-    const stored = [parent?.filename, parent?.fileName, parent?.name]
+    const stored = [parent?.filename, parent?.fileName, parent?.fileReference, parent?.name]
       .find(name => typeof name === 'string' && /\.[a-z0-9]{1,8}$/i.test(name.trim()));
     const extension = EXTENSIONS[mime];
-    const name = stored ? stored.trim().split(/[\\/]/).pop() : path.join('-') + (extension ? `.${extension}` : '');
-    return name.replace(/[\u0000-\u001f\u007f]/g, '').slice(-120) || 'file';
+    let name = stored ? stored.trim().split(/[\\/]/).pop() : path.join('-');
+    name = name.replace(/[\u0000-\u001f\u007f:]/g, '');
+    if (extension) {
+      const suffix = /\.([a-z0-9]{1,8})$/i.exec(name);
+      const matches = suffix && (suffix[1].toLowerCase() === extension ||
+        (mime === 'image/jpeg' && suffix[1].toLowerCase() === 'jpeg'));
+      if (!matches) name = (suffix ? name.slice(0, -suffix[0].length) : name) + `.${extension}`;
+    }
+    return name.slice(-120) || 'file';
   }
 
   /** Copy a JSON-like value, replacing each string with the result of visit(). */

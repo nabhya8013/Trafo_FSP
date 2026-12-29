@@ -69,6 +69,15 @@ jobs:
           python -c "import psycopg; db = psycopg.connect('postgresql://app_runtime:ci_password@127.0.0.1:5432/transformer_fsp', autocommit=True); db.execute('CREATE DATABASE phase3_test_ci'); db.close()"
           python phase3_pg_test.py
 
+      - name: Verify Phase 4 PostgreSQL attachment lifecycle
+        working-directory: backend
+        env:
+          PHASE4_TEST_DATABASE_URL: postgresql+psycopg://app_runtime:ci_password@127.0.0.1:5432/phase4_test_ci
+        run: |
+          python -c "import psycopg; db = psycopg.connect('postgresql://app_runtime:ci_password@127.0.0.1:5432/transformer_fsp', autocommit=True); db.execute('CREATE DATABASE phase4_test_ci'); db.close()"
+          DATABASE_URL="$PHASE4_TEST_DATABASE_URL" alembic upgrade head
+          python phase4_pg_test.py
+
       - name: Verify one-time administrator bootstrap
         working-directory: backend
         run: python bootstrap_test.py
@@ -86,7 +95,7 @@ jobs:
         run: >-
           python -m pytest -q
           test_policy.py test_record_schemas.py test_registry_contract.py test_record_permissions.py
-          test_approval_integrity.py test_screen_workflows.py test_read_scope.py test_mfa_reauth.py test_attachments.py
+          test_approval_integrity.py test_screen_workflows.py test_read_scope.py test_mfa_reauth.py test_attachments.py test_file_scanner.py
 
       - name: Compile Python sources
         working-directory: backend
@@ -146,6 +155,9 @@ jobs:
           node sync_queue_test.mjs
           node sync_reliability_test.mjs
           node attachment_sync_test.mjs
+          node attachment_office_integrity_test.mjs
+          node csv_export_regression.test.mjs
+          node defects_csv_filter_test.mjs
           node account_isolation_test.mjs
           node user_assignment_test.mjs
           node view_result_safety_test.mjs

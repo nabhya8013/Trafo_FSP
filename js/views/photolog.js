@@ -1,14 +1,13 @@
 /**
  * views/photolog.js — Site Photo Log
  *
- * Metadata register for site photos (no actual file storage).
+ * Site photo register with offline image attachments.
  * Photos are tracked by project and optionally linked to work orders
- * and commissioning steps. Displays simulated photo placeholders
- * using CSS gradient thumbnails.
+ * and commissioning steps. Legacy records use placeholder thumbnails.
  *
  * Table: photoLog
  * Fields: id, photoCode, projectId, workOrderId, category, title,
- *         description, takenById, takenAt, filename, location,
+ *         description, takenById, takenAt, filename, photoUrl, location,
  *         gpsCoords, tags, isKeyPhoto, linkedStepId, createdAt, updatedAt
  */
 
@@ -128,6 +127,9 @@ const ViewPhotoLog = globalThis.ViewPhotoLog = (() => {
   function photoThumb(photo, size) {
     const w = size || 160;
     const h = Math.round(w * 0.75);
+    if (/^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(photo.photoUrl || '')) {
+      return `<img src="${esc(photo.photoUrl)}" alt="Site photo" width="${w}" height="${h}" class="csp-style-b5622e66f5">`;
+    }
     const grad = CATEGORY_GRADIENTS[photo.category] || CATEGORY_GRADIENTS.OTHER;
     const icon = CATEGORY_ICONS[photo.category] || '📷';
     return `
@@ -435,8 +437,9 @@ const ViewPhotoLog = globalThis.ViewPhotoLog = (() => {
 
         <div class="csp-style-cdbe4cf058">
           <div class="form-group">
-            <label for="phl-filename" class="form-label">Filename <span class="csp-style-7442299eeb">Enter the filename of your photo</span></label>
-            <input id="phl-filename" class="form-control" type="text" placeholder="e.g. IMG_20260328_142300.jpg">
+            <label for="phl-file" class="form-label">Photo file *</label>
+            <input id="phl-file" class="form-control" type="file" accept="image/jpeg,image/png,image/webp" required>
+            <small>JPEG, PNG or WebP, up to ${Attachments.MAX_BYTES / 1024 / 1024} MB.</small>
           </div>
           <div class="form-group">
             <label for="phl-location" class="form-label">Location on Site</label>
@@ -488,7 +491,7 @@ const ViewPhotoLog = globalThis.ViewPhotoLog = (() => {
 
     document.getElementById('photolog-add-form').addEventListener('submit', e => {
       e.preventDefault();
-      createPhoto(projectId);
+      saveWithPhoto('photolog-add-form', () => createPhoto(projectId));
     });
   }
 
@@ -518,7 +521,29 @@ const ViewPhotoLog = globalThis.ViewPhotoLog = (() => {
 
   /* ── Create photo entry ─────────────────────────────────────────────── */
 
-  function createPhoto(projectId) {
+  async function readPhoto(inputId, required = false) {
+    const file = document.getElementById(inputId)?.files?.[0];
+    if (!file) {
+      if (required) throw new Error('Select a photo file');
+      return null;
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      throw new Error('Select a JPEG, PNG or WebP image');
+    }
+    return Attachments.read(file);
+  }
+
+  async function saveWithPhoto(formId, save) {
+    const form = document.getElementById(formId);
+    const button = form?.querySelector('[type="submit"]');
+    if (button?.disabled) return;
+    if (button) button.disabled = true;
+    try { await save(); }
+    catch (error) { toast(error.message || 'Photo could not be read', 'danger'); }
+    finally { if (button) button.disabled = false; }
+  }
+
+  async function createPhoto(projectId) {
     const title    = document.getElementById('phl-title')?.value?.trim();
     const category = document.getElementById('phl-category')?.value;
     const takenAt  = document.getElementById('phl-taken-at')?.value;
@@ -531,6 +556,7 @@ const ViewPhotoLog = globalThis.ViewPhotoLog = (() => {
     const u   = Auth.currentUser();
     const iso = nowIso();
 
+    const attachment = await readPhoto('phl-file', true);
     const rec = DB.insert('photoLog', {
       photoCode:    nextPhotoCode(),
       projectId,
@@ -540,7 +566,8 @@ const ViewPhotoLog = globalThis.ViewPhotoLog = (() => {
       description:  document.getElementById('phl-description')?.value?.trim() || null,
       takenById:    u.id,
       takenAt:      new Date(takenAt).toISOString(),
-      filename:     document.getElementById('phl-filename')?.value?.trim()     || null,
+      filename:     attachment.name,
+      photoUrl:     attachment.dataUrl,
       location:     document.getElementById('phl-location')?.value?.trim()     || null,
       gpsCoords:    document.getElementById('phl-gps')?.value?.trim()          || null,
       tags:         document.getElementById('phl-tags')?.value?.trim()         || null,
@@ -602,8 +629,9 @@ const ViewPhotoLog = globalThis.ViewPhotoLog = (() => {
         </div>
         <div class="csp-style-cdbe4cf058">
           <div class="form-group">
-            <label for="phl-edit-filename" class="form-label">Filename</label>
-            <input id="phl-edit-filename" class="form-control" type="text" value="${photo.filename || ''}">
+            <label for="phl-edit-file" class="form-label">Replace photo (optional)</label>
+            <input id="phl-edit-file" class="form-control" type="file" accept="image/jpeg,image/png,image/webp">
+            <small>Current file ${esc(photo.filename || 'None')}. JPEG, PNG or WebP, up to ${Attachments.MAX_BYTES / 1024 / 1024} MB.</small>
           </div>
           <div class="form-group">
             <label for="phl-edit-location" class="form-label">Location on Site</label>
@@ -650,7 +678,7 @@ const ViewPhotoLog = globalThis.ViewPhotoLog = (() => {
 
     document.getElementById('photolog-edit-form').addEventListener('submit', e => {
       e.preventDefault();
-      updatePhoto(id);
+      saveWithPhoto('photolog-edit-form', () => updatePhoto(id));
     });
   }
 
@@ -680,7 +708,7 @@ const ViewPhotoLog = globalThis.ViewPhotoLog = (() => {
 
   /* ── Update photo ───────────────────────────────────────────────────── */
 
-  function updatePhoto(id) {
+  async function updatePhoto(id) {
     const photo = DB.find('photoLog', id);
     if (!photo) { toast('Photo record not found', 'danger'); return; }
     if (!canModify(photo)) { toast('You can only edit your own photos (or be an Admin)', 'danger'); return; }
@@ -698,12 +726,13 @@ const ViewPhotoLog = globalThis.ViewPhotoLog = (() => {
     const prev = { ...photo };
     const iso  = nowIso();
 
+    const attachment = await readPhoto('phl-edit-file');
     const patch = {
       category,
       title,
       description:  document.getElementById('phl-edit-description')?.value?.trim() || null,
       takenAt:      new Date(takenAt).toISOString(),
-      filename:     document.getElementById('phl-edit-filename')?.value?.trim()     || null,
+      ...(attachment ? { filename: attachment.name, photoUrl: attachment.dataUrl } : {}),
       location:     document.getElementById('phl-edit-location')?.value?.trim()     || null,
       gpsCoords:    document.getElementById('phl-edit-gps')?.value?.trim()          || null,
       tags:         document.getElementById('phl-edit-tags')?.value?.trim()         || null,

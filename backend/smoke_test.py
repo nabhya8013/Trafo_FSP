@@ -15,7 +15,7 @@ else:
 from fastapi.testclient import TestClient
 from argon2 import PasswordHasher
 from sqlalchemy import select, text
-from app.main import app, _dev_mailbox, totp_code
+from app.main import app, _dev_mailbox, totp_code, settings
 from app.db import SessionLocal, engine
 from app.models import Project, RateLimit, Tenant, TenantMembership, Transformer, User
 
@@ -93,7 +93,7 @@ with TestClient(app) as client:
     assert tester_client.get("/api/v1/auth/me").status_code == 401
     assert tester_client.post("/api/v1/auth/login", json={"email": tester_email, "password": tester_password}).status_code == 401
     tester_client.close()
-    oversized = client.get("/health/live", headers={"content-length":str(11 * 1024 * 1024)})
+    oversized = client.get("/health/live", headers={"content-length":str(settings.max_request_bytes + 1)})
     assert oversized.status_code == 413 and oversized.headers["x-request-id"]
     malformed = client.post("/api/v1/projects", data="{", headers={"Content-Type":"application/json", "X-CSRF-Token":csrf})
     assert malformed.status_code == 422 and "Traceback" not in malformed.text and malformed.headers["x-request-id"]
