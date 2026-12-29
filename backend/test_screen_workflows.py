@@ -50,7 +50,7 @@ def test_a_colleague_can_continue_what_the_screen_lets_them_edit(site, record_ty
     writers = RECORD_TYPE_WRITERS[record_type]
     role = next(r for r in ("SERVICE_MANAGER", "MANUFACTURER_ENGINEER", "SAFETY_OFFICER", "QA_INSPECTOR") if r in writers)
     author, colleague = site.member(role), site.member(role)
-    entity_id, data = site.browser_record(record_type)
+    entity_id, data = site.browser_record(record_type, actor_id=author.id)
     accepted(author.push(record_type, entity_id, "create", {**data, "createdById": author.id}))
     accepted(author.push(record_type, entity_id, "update", {**data, "createdById": author.id}, base_version=1))
     if record_type == "signatures":

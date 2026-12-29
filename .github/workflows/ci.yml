@@ -99,6 +99,44 @@ jobs:
           test_phase5_fields.py test_phase5_workflow_contracts.py
           test_deviation_resubmission.py test_ptw_assignees.py
 
+      - name: Verify Phase 6 roles and approval segregation
+        working-directory: backend
+        run: >-
+          python -m pytest -q test_phase6_roles.py test_phase6_approvals.py test_phase6_security.py
+          -o junit_family=xunit1
+          --junitxml=../artifacts/phase6/api.xml
+
+      - name: Verify Phase 6 reviewer controls
+        run: node --test phase6_review_ui.test.mjs
+
+      - name: Run Phase 6 browser acceptance against disposable PostgreSQL
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+          TFSP_PHASE6_DATABASE_URL: postgresql+psycopg://app_runtime:ci_password@127.0.0.1:5432/phase6_test_browser
+          TFSP_PHASE6_EVIDENCE_DIR: artifacts/phase6
+        run: |
+          python -c "import psycopg; db = psycopg.connect('postgresql://app_runtime:ci_password@127.0.0.1:5432/transformer_fsp', autocommit=True); db.execute('CREATE DATABASE phase6_test_browser'); db.close()"
+          npm install --prefix "$RUNNER_TEMP/tfsp-phase6-tools" playwright-core@1.55.0
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/tfsp-phase6-tools/node_modules/playwright-core"
+          node phase6_acceptance/run.mjs
+
+      - name: Summarize Phase 6 requirement evidence
+        if: always()
+        run: |
+          python -m unittest discover -s scripts -p phase6_evidence_test.py
+          python scripts/phase6_evidence.py --junit artifacts/phase6/api.xml --output artifacts/phase6/evidence.json --browser artifacts/phase6/browser-evidence.json
+
+      - name: Upload Phase 6 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-role-evidence
+          path: |
+            artifacts/phase6/api.xml
+            artifacts/phase6/evidence.json
+            artifacts/phase6/browser-evidence.json
+          if-no-files-found: error
+
       - name: Compile Python sources
         working-directory: backend
         run: python -m compileall -q app

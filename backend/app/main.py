@@ -23,7 +23,7 @@ from .db import Base, engine, get_db
 from .models import AuditEvent, AuthToken, ChangeLog, Project, RateLimit, Record, Session, SyncOperation, Tenant, TenantMembership, Transformer, User, utcnow, uid
 from .mfa import consume_totp, matching_counter, new_secret, totp_code  # noqa: F401 (totp_code is used by tests)
 from .intelligence import RULE_SET_VERSION, decision, validate_project, validate_transformer
-from .approval_rules import (WORKFLOWS, canonical_status, changed_fields, deletion_blocked, is_approval, may_update,
+from .approval_rules import (WORKFLOWS, authenticated_review, canonical_status, changed_fields, deletion_blocked, is_approval, may_update,
                              needs_release_gate, record_authors, status_key)
 from .record_validation import validate_record
 from .record_fields import InvalidRecordField, normalize_record_body, normalize_sync_data, readable_json
@@ -224,19 +224,30 @@ def normalize_body(record_type: str, body, *, creating: bool):
 def approval_context(db, ident, row: Record, status: str) -> dict:
     """Roles and content authors for validate_record. History is read only when approving or reviewing."""
     authors = set()
-    if row.record_type == "vacuumLogs" or is_approval(row.record_type, row.status, status):
+    review_verified = False
+    if (row.record_type == "vacuumLogs" or is_approval(row.record_type, row.status, status)
+            or row.record_type in {"documents", "protectionSettings"} and status_key(status) == "REVIEWED"):
         history = db.execute(select(ChangeLog.actor_id, ChangeLog.payload).where(
             ChangeLog.tenant_id == row.tenant_id, ChangeLog.entity_type == row.record_type,
             ChangeLog.entity_id == row.id).order_by(ChangeLog.sequence)).all()
         authors = record_authors(row.record_type, row.created_by, row.payload or {}, history)
-    return {"actor_roles": actor_roles(ident), "authors": authors}
+        if row.record_type in {"documents", "protectionSettings"}:
+            reviews = db.execute(select(AuditEvent.actor_id, AuditEvent.details).where(
+                AuditEvent.tenant_id == row.tenant_id, AuditEvent.entity_type == row.record_type,
+                AuditEvent.entity_id == row.id, AuditEvent.action == "record.review")).all()
+            proofs = {(actor, details.get("version")) for actor, details in reviews
+                      if status_key(details.get("to")) == "REVIEWED"}
+            review_verified = authenticated_review(row.record_type, row, history, proofs)
+    return {"actor_roles": actor_roles(ident), "authors": authors, "review_verified": review_verified}
 def audit_transition(db, ident, row: Record, previous_status: str):
     """Record every approval and every step of a controlled workflow, on both write paths."""
     if status_key(previous_status) == status_key(row.status):
         return
     approval = is_approval(row.record_type, previous_status, row.status)
     if approval or row.record_type in WORKFLOWS:
-        audit(db, ident, "record.approve" if approval else "record.transition", row.record_type, row.id,
+        action = ("record.review" if row.record_type in {"documents", "protectionSettings"}
+                  and status_key(row.status) == "REVIEWED" else "record.approve" if approval else "record.transition")
+        audit(db, ident, action, row.record_type, row.id,
               {"from": previous_status, "to": row.status, "version": row.version})
 def ensure_release_gate(db, ident, record_type: str, transformer_id: str | None, status: str):
     if not needs_release_gate(record_type, status):
@@ -286,6 +297,10 @@ def consume_auth_token(db, raw: str, purpose: str):
     if not row or expires <= utcnow(): fail(400, "INVALID_TOKEN", "Token is invalid or expired")
     row.used_at = utcnow()
     return row
+
+def invalidate_password_reset_tokens(db, user_id):
+    db.query(AuthToken).filter(AuthToken.user_id == user_id, AuthToken.purpose == "password_reset",
+                               AuthToken.used_at.is_(None)).update({AuthToken.used_at: utcnow()})
 def reauthenticate(db: DBSession, ident, password: str, otp: str | None = None, require_otp: bool = False):
     """Check the password (and code) again before an account security change.
 
@@ -503,6 +518,7 @@ def reset_managed_user_password(user_id: str, response: Response, ident=Depends(
     user = scoped_managed_user(db, ident, user_id)
     password = token_urlsafe(24)
     user.password_hash = ph.hash(password)
+    invalidate_password_reset_tokens(db, user.id)
     for session in db.scalars(select(Session).where(Session.user_id == user.id, Session.revoked_at.is_(None))):
         session.revoked_at = utcnow()
     audit(db, ident, "user.password_reset", "user", user.id)
@@ -586,6 +602,9 @@ def change_password(body: PasswordChange, ident=Depends(write_auth), db: DBSessi
     reauthenticate(db, ident, body.current_password)
     if body.current_password == body.new_password: fail(422, "PASSWORD_REUSED", "New password must differ from the current password")
     ident["user"].password_hash = ph.hash(body.new_password)
+    invalidate_password_reset_tokens(db, ident["user"].id)
+    db.query(Session).filter(Session.user_id == ident["user"].id, Session.id != ident["session"].id,
+                             Session.revoked_at.is_(None)).update({Session.revoked_at: utcnow()})
     audit(db, ident, "auth.password_change", "user", ident["user"].id)
     db.commit()
     return {"ok": True}
@@ -618,6 +637,7 @@ def reset_password(body: PasswordReset, response: Response, db: DBSession = Depe
     user = db.get(User, row.user_id)
     if not user or not user.is_active: fail(400, "INVALID_TOKEN", "Token is invalid or expired")
     user.password_hash = ph.hash(body.new_password)
+    invalidate_password_reset_tokens(db, user.id)
     db.query(Session).filter(Session.user_id == user.id, Session.revoked_at.is_(None)).update({Session.revoked_at: utcnow()})
     db.commit()
     response.delete_cookie(settings.session_cookie)

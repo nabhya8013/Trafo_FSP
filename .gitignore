@@ -2,6 +2,7 @@
 node_modules/
 frontend-dist/
 artifacts/phase5/
+artifacts/phase6/
 __pycache__/
 
 # OS / editor noise

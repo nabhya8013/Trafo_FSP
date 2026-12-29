@@ -72,7 +72,7 @@ def _validate_vacuum_result(payload, errors):
 def validate_record(record_type: str, payload: dict, status: str, *, creating: bool,
                     creator_id: str | None, actor_id: str, previous_status: str | None = None,
                     actor_roles: set[str] | None = None, previous_payload: dict | None = None,
-                    authors: set[str] | None = None, scope_changed: bool = False) -> dict[str, str]:
+                    authors: set[str] | None = None, scope_changed: bool = False, review_verified: bool = False) -> dict[str, str]:
     """Check one write. `authors` are people who wrote the content and so cannot approve it.
 
     The approval workflow itself lives in approval_rules; the rest here is field rules.
@@ -98,13 +98,12 @@ def validate_record(record_type: str, payload: dict, status: str, *, creating: b
         if creator_id == actor_id and record_type not in WORKFLOWS and record_type not in FIELD_RECORD_TYPES:
             errors["status"] = "The creator cannot approve or release their own record."
         if record_type in {"documents", "protectionSettings"}:
-            preparer = payload.get("preparedById") or creator_id
-            reviewer = payload.get("reviewedById")
-            if not reviewer or reviewer == preparer:
-                errors["reviewedById"] = "A separate reviewer is required."
+            reviewer = (previous_payload or {}).get("reviewedById")
+            if not review_verified or status_key(previous_status) != "REVIEWED" or not reviewer or reviewer == actor_id:
+                errors["reviewedById"] = "A separate authenticated review is required."
             if payload.get("approvedById") != actor_id:
                 errors["approvedById"] = "The approver must be the signed-in user."
-            if not payload.get("approvedDate") and record_type == "protectionSettings":
+            if record_type == "protectionSettings" and not payload.get("approvedDate"):
                 errors["approvedDate"] = "Approval date is required."
 
     for key, upper in BOUNDS.items():
