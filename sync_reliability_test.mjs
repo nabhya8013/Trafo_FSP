@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 
 const load = path => readFileSync(new URL(path, import.meta.url), 'utf8');
-const sources = ['./js/db.js', './js/record-registry.js', './js/views/sync.js'].map(load);
+const sources = ['./js/db-seed.js', './js/db.js', './js/record-registry.js', './js/views/sync-payload.js', './js/views/sync.js'].map(load);
 const sha = text => createHash('sha256').update(text).digest('hex');
 const canonical = v => JSON.stringify(v, (_, x) => x && typeof x === 'object' && !Array.isArray(x)
   ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x);

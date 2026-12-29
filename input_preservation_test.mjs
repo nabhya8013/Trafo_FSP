@@ -23,7 +23,7 @@ const context = {
     pull: async () => ({ items: [], next_cursor: 0 })
   }
 };
-const source = ['js/db.js', 'js/record-registry.js', 'js/views/sync.js']
+const source = ['js/db-seed.js', 'js/db.js', 'js/record-registry.js', 'js/views/sync-payload.js', 'js/views/sync.js']
   .map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
 runInNewContext(source + '\nthis.db = DB; this.queue = ViewSync;', context);
 const { db, queue } = context;

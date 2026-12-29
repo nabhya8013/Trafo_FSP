@@ -12,6 +12,7 @@ from app.record_registry import (FIELD_RECORD_TYPES, LOCAL_ONLY_TABLES, RECORD_T
 JS = Path(__file__).resolve().parent.parent / "js"
 REGISTRY_JS = (JS / "record-registry.js").read_text(encoding="utf-8")
 DB_JS = (JS / "db.js").read_text(encoding="utf-8")
+DB_SEED_JS = (JS / "db-seed.js").read_text(encoding="utf-8")
 LINKS = {"projectId": "project_id", "transformerId": "transformer_id"}
 
 
@@ -26,7 +27,7 @@ def browser_local_only() -> set[str]:
 
 def browser_tables() -> set[str]:
     """Tables in the initial store, the migration list, and every literal write."""
-    store = DB_JS[DB_JS.index("function buildInitialStore()"):]
+    store = DB_SEED_JS[DB_SEED_JS.index("function buildInitialStore()"):]
     store = store[store.index("\n  const s = {"):store.index("\n  return s;")]
     tables = set(re.findall(r"^    (\w+)(?::|,)", store, re.M))
     tables |= set(re.findall(r"'(\w+)'", re.search(r"const _NEW_TABLES = \[(.*?)\];", DB_JS, re.S).group(1)))

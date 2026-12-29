@@ -54,6 +54,9 @@ for (const script of changedScripts) {
 }
 const attachmentOrder = ['js/api.js', 'js/record-registry.js', 'js/attachment-sync.js', 'js/views/sync.js'].map(s => scripts.indexOf(s));
 if (attachmentOrder.some((at, i) => at < 0 || at < attachmentOrder[i - 1])) throw new Error('Attachment sync must load after the API client and registry, and before sync');
+for (const [dependency, caller] of [['js/db-seed.js', 'js/db.js'], ['js/views/sync-payload.js', 'js/views/sync.js'], ['js/app.js', 'js/app-effects.js']]) {
+  if (scripts.indexOf(dependency) < 0 || scripts.indexOf(caller) <= scripts.indexOf(dependency)) throw new Error(`${dependency} must load before ${caller}`);
+}
 if (!source.includes('js/xss-sanitizer.js') || !source.includes('sanitizeMarkup')) throw new Error('Central XSS sink sanitizer is missing');
 if (html.includes('admin@tfsp.com') || html.includes('hq@tfsp.com') || html.includes('eng@tfsp.com')) throw new Error('Browser demo credentials remain published');
 if (!html.includes('transformer-fsp-api.onrender.com/portal')) throw new Error('Live account portal link is missing');
