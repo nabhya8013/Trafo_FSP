@@ -5,7 +5,7 @@ export { CATALOGUE_VERSION, FIELD_REQUIREMENTS, RULE_CATALOGUE };
 const RULES = new Map(RULE_CATALOGUE.map((rule) => [rule.rule_id, rule]));
 
 function numeric(value) {
-  if (value === null || value === undefined || (typeof value === 'string' && !value.trim()) || typeof value === 'boolean') return null;
+  if ((typeof value !== 'number' && typeof value !== 'string') || (typeof value === 'string' && !value.trim())) return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }

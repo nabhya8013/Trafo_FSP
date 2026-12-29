@@ -42,6 +42,10 @@ def validate_by_rule(rule_id: str, value, *, required: bool = False) -> dict[str
         return {"errors": errors, "warnings": warnings, "rule_id": rule_id}
     if required and empty:
         return {"errors": ["A value is required."], "warnings": [], "rule_id": rule_id}
+    if rule_id in {"NUM_NONNEG", "NUMBER_NONNEGATIVE", "NUM_POSITIVE", "HUMIDITY", "PF"} and (
+        isinstance(value, bool) or not isinstance(value, (int, float, str))
+    ):
+        return {"errors": ["Enter a finite number."], "warnings": [], "rule_id": rule_id}
     text = str(value).strip()
     if rule_id == "TEXT_NAME" and (len(text) < 2 or len(text) > 150):
         errors.append("Enter 2-150 characters and preserve internal spaces.")
@@ -55,6 +59,8 @@ def validate_by_rule(rule_id: str, value, *, required: bool = False) -> dict[str
         errors.append("Enter a valid Indian mobile number.")
     elif rule_id == "DATE_ACTUAL":
         try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+                raise ValueError
             actual = date.fromisoformat(text)
             if actual > date.today() + timedelta(days=1):
                 errors.append("Actual dates cannot be in the future.")
