@@ -9,7 +9,9 @@ const ViewSignatures = globalThis.ViewSignatures = (() => {
     { role: 'MANUFACTURER_ENGINEER', label: 'Manufacturer Engineer', icon: '🔧' },
     { role: 'QA_INSPECTOR',          label: 'QA Inspector',          icon: '🔍' },
     { role: 'CUSTOMER_REP',          label: 'Customer Representative',icon: '🏢' },
-    { role: 'THIRD_PARTY_INSPECTOR', label: 'Third-Party Inspector',  icon: '⚖️' },
+    { role: 'SERVICE_MANAGER', label: 'Commissioning Lead', icon: '✓' },
+    { role: 'PROJECT_MANAGER', label: 'Project Manager', icon: '✓' },
+    { role: 'PLANT_HEAD', label: 'Handover Authority', icon: '✓' },
   ];
 
   /* ── Ensure signature record exists for a work order ─────────────── */
@@ -45,7 +47,7 @@ const ViewSignatures = globalThis.ViewSignatures = (() => {
     const chainHtml = sig.signingChain.map((step, i) => {
       const signed   = step.status === 'SIGNED';
       const isCurrent = i === sig.currentStep && sig.status !== 'COMPLETED';
-      const canSign  = isCurrent && u.role === step.role;
+      const canSign  = isCurrent && !!u && Auth.can([step.role]);
       const stateClass = signed ? 'chain-signed' : isCurrent ? 'chain-current' : 'chain-pending';
 
       return `
@@ -170,7 +172,7 @@ const ViewSignatures = globalThis.ViewSignatures = (() => {
     const method = document.getElementById('sign-method')?.value;
     if (method === 'OTP') {
       const otp = document.getElementById('sign-otp')?.value;
-      if (!otp || otp.length < 6) { toast('Enter a 6-digit OTP', 'error'); return; }
+      if (!/^\d{6}$/.test(otp || '')) { toast('Enter a 6-digit OTP', 'error'); return; }
     }
 
     const sig = DB.find('signatures', sigId);
@@ -178,6 +180,11 @@ const ViewSignatures = globalThis.ViewSignatures = (() => {
     if (stepIndex !== sig.currentStep) { toast('Not your turn in the signing chain', 'error'); return; }
 
     const u = Auth.currentUser();
+    const step = sig.signingChain[stepIndex];
+    if (!u || !step || sig.status === 'COMPLETED' || step.status !== 'PENDING' || !Auth.can([step.role])) {
+      toast('You are not authorised to sign this step', 'danger'); return;
+    }
+    if (!['OTP', 'DSC', 'AADHAAR'].includes(method)) { toast('Select a signing method', 'danger'); return; }
     const chain = [...sig.signingChain];
     chain[stepIndex] = { ...chain[stepIndex], status: 'SIGNED', signedById: u.id, signedAt: now(), method };
 

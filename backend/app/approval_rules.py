@@ -93,7 +93,13 @@ CHARGING_CHECKLIST = _set(
     "tankChecksDone", "foundationChecksDone", "oilFilledVerified", "nitrogenRelieved",
     "bushingsInstalled", "coolerConnected", "buchholzPrimed", "oltcOilFilled",
     "earthingConnected", "relaySettingsDone", "ptwIssued", "calibrationValid",
-    "clearanceFromSafety", "siteIsolated", "notes")
+    "clearanceFromSafety", "siteIsolated", "notes", "preCommDone", "protectionDone",
+    "checklistDone", "fireProtectionReady", "scadaReady", "signaturesVerified")
+# FVS-0588–0601 names the prerequisites for issuing a charging clearance.
+CHARGING_PREREQUISITES = _set(
+    "preCommDone", "relaySettingsDone", "protectionDone", "checklistDone", "earthingConnected",
+    "fireProtectionReady", "oilFilledVerified", "buchholzPrimed", "coolerConnected", "oltcOilFilled",
+    "scadaReady", "ptwIssued", "siteIsolated", "signaturesVerified")
 WORK_ORDER_PLANNING = _set(
     "assignedToId", "priority", "plannedStartDate", "scheduledDate", "dueDate",
     "estimatedHours", "standardDurationDays", "varianceReason", "riskLevel", "notes")
@@ -255,7 +261,7 @@ WORKFLOWS: dict[str, Workflow] = {
         }),
 }
 # The sign-off order of a work order (CHAIN_ROLES in js/views/signatures.js).
-SIGNING_ROLES = ["MANUFACTURER_ENGINEER", "QA_INSPECTOR", "CUSTOMER_REP", "THIRD_PARTY_INSPECTOR"]
+SIGNING_ROLES = ["MANUFACTURER_ENGINEER", "QA_INSPECTOR", "CUSTOMER_REP", "SERVICE_MANAGER", "PROJECT_MANAGER", "PLANT_HEAD"]
 # A signature chain is controlled too, but by who signed which step, not by status.
 CONTROLLED_TYPES = frozenset(WORKFLOWS) | {"signatures"}
 

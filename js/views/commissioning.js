@@ -149,13 +149,16 @@ const ViewCommissioning = globalThis.ViewCommissioning = (() => {
   }
 
   function saveStatusUpdate(stepId, workOrderId) {
+    const step = CommissioningSteps.find(stepId);
+    if (!Auth.canDo('updateStep') || !step || step.workOrderId !== workOrderId) { toast('Step update not permitted.', 'error'); return; }
     const newStatus  = document.getElementById('step-new-status').value;
+    if (!STEP_STATUSES.includes(newStatus)) { toast('Invalid step status.', 'error'); return; }
     const assigneeId = document.getElementById('step-assignee').value;
     const notes      = document.getElementById('step-notes').value;
     const u = Auth.currentUser();
     const prev = CommissioningSteps.find(stepId);
     if (newStatus === 'PASSED') {
-      const bad = ChecklistItems.byStep(stepId).filter(c => c.isBlocking && (!c.response || c.response === 'NO'));
+      const bad = ChecklistItems.byStep(stepId).filter(c => c.isBlocking && !['YES', 'NA'].includes(c.response));
       if (bad.length) {
         toast(`Cannot pass: blocking checklist item(s) unresolved — ${bad.map(c => c.itemCode).join(', ')}`, 'error');
         return;
@@ -309,8 +312,13 @@ const ViewCommissioning = globalThis.ViewCommissioning = (() => {
   }
 
   function saveChecklistResponse(checkId, stepId, workOrderId) {
+    const item = DB.find('checklistItems', checkId);
+    if (!Auth.canDo('updateStep') || !item || item.stepId !== stepId ||
+        CommissioningSteps.find(stepId)?.workOrderId !== workOrderId) { toast('Checklist update not permitted.', 'error'); return; }
     const response    = document.getElementById('cl-response').value;
     const observation = document.getElementById('cl-observation').value;
+    if (!['YES', 'NO', 'NA', 'OBSERVATION'].includes(response) ||
+        (response === 'NA' && !observation.trim())) { toast('Provide a reason for N/A.', 'error'); return; }
     ChecklistItems.update(checkId, {
       response, observation,
       respondedById: Auth.currentUser().id,

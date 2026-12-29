@@ -35,12 +35,25 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
   };
 
   /* ── Helpers ──────────────────────────────────────────────────────── */
+  function visibleProject(p) {
+    const user = Auth.currentUser();
+    if (user?.role !== 'CUSTOMER_REP') return true;
+    return !!user.assignedTransformerId && Transformers.find(user.assignedTransformerId)?.projectId === p.id;
+  }
   function wosByProject(pid) {
-    return DB.filter('workOrders', w => w.projectId === pid);
+    const user = Auth.currentUser();
+    return DB.filter('workOrders', w => w.projectId === pid &&
+      (user?.role !== 'CUSTOMER_REP' || (!!user.assignedTransformerId && w.transformerId === user.assignedTransformerId)));
   }
 
+  function validDate(value) {
+    return value && Number.isFinite(Date.parse(value)) ? new Date(value) : null;
+  }
+  function safeBadge(status) {
+    return Object.hasOwn(STATUS_LABEL, status) ? badge(status) : esc(status || '');
+  }
   function durationDays(wo) {
-    if (wo.completedDate && wo.scheduledDate) {
+    if (validDate(wo.completedDate) && validDate(wo.scheduledDate)) {
       const diff = (new Date(wo.completedDate) - new Date(wo.scheduledDate)) / 86400000;
       if (diff > 0) return Math.ceil(diff);
     }
@@ -68,7 +81,7 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
   function renderProjectPicker() {
     setBreadcrumb([{ label: 'Schedule' }]);
 
-    const projects = Projects.all();
+    const projects = Projects.all().filter(visibleProject);
 
     const rows = projects.length === 0
       ? `<tr><td colspan="5"><div class="empty-state"><p>No projects found</p></div></td></tr>`
@@ -80,7 +93,7 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
           const statusBadge = _projectStatusBadge(p.status);
           return `<tr>
             <td class="csp-style-0b87e9e0af">${esc(p.title)}
-              <div class="csp-style-bc3c57b731">${p.projectCode}</div>
+              <div class="csp-style-bc3c57b731">${esc(p.projectCode)}</div>
             </td>
             <td>${statusBadge}</td>
             <td class="csp-style-dac4fe6c9b">${wos.length}</td>
@@ -122,14 +135,14 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
       ON_HOLD:   'badge-warning',
       CANCELLED: 'badge-danger',
     };
-    const cls = map[status] || 'badge-outline';
-    return `<span class="badge ${cls}">${(status || '').replace(/_/g, ' ')}</span>`;
+    const cls = Object.hasOwn(map, status) ? map[status] : 'badge-outline';
+    return `<span class="badge ${cls}">${esc((status || '').replace(/_/g, ' '))}</span>`;
   }
 
   /* ── Gantt render ─────────────────────────────────────────────────── */
   function renderGantt(projectId) {
     const project = Projects.find(projectId);
-    if (!project) {
+    if (!project || !visibleProject(project)) {
       toast('Project not found', 'danger');
       renderProjectPicker();
       return;
@@ -146,7 +159,8 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
       return da.localeCompare(db);
     });
 
-    const ganttSvg  = wos.length < 2 ? null : buildGanttSvg(wos);
+    const dated = wos.filter(w => validDate(w.scheduledDate));
+    const ganttSvg = dated.length < 2 ? null : buildGanttSvg(dated);
     const summaryHtml = buildSummaryTable(wos);
     const legendHtml  = buildLegend();
 
@@ -154,10 +168,10 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
       <div class="page-header">
         <div>
           <div class="page-title">${esc(project.title)} — Schedule</div>
-          <div class="page-sub">${project.substationName || project.clientName || ''} · ${wos.length} work order${wos.length !== 1 ? 's' : ''}</div>
+          <div class="page-sub">${esc(project.substationName || project.clientName || '')} · ${wos.length} work order${wos.length !== 1 ? 's' : ''}</div>
         </div>
         <div class="csp-style-0b44c8adb4">
-          <button class="btn btn-primary btn-sm" data-csp-onclick="${sealDelegatedAction`Router.navigate('/workorders')`}">+ New Work Order</button>
+          <button class="btn btn-primary btn-sm" data-csp-onclick="${sealDelegatedAction`ViewSchedule.render()`}">All schedules</button>
         </div>
       </div>
 
@@ -168,7 +182,7 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
            <div class="csp-style-16884469a8">${legendHtml}</div>`
         : `<div class="empty-state csp-style-16884469a8">
              <p>At least 2 work orders with scheduled dates are needed to display the Gantt chart.</p>
-             <button class="btn btn-primary csp-style-03e223056b" data-csp-onclick="${sealDelegatedAction`Router.navigate('/workorders')`}">+ New Work Order</button>
+
            </div>`
       }
 
@@ -202,10 +216,11 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
     today.setHours(0, 0, 0, 0);
 
     // Compute date range
-    const scheduled = wos.map(w => w.scheduledDate).filter(Boolean).map(d => new Date(d));
+    const scheduled = wos.map(w => validDate(w.scheduledDate)).filter(Boolean);
     let minDate = scheduled.length ? new Date(Math.min(...scheduled)) : new Date(today.getTime() - 7 * 86400000);
     let maxDate = scheduled.length ? new Date(Math.max(...scheduled)) : new Date(today.getTime() + 60 * 86400000);
-    maxDate = new Date(maxDate.getTime() + 30 * 86400000);
+    maxDate = new Date(Math.max(maxDate.getTime() + 30 * 86400000,
+      ...wos.map(w => validDate(w.scheduledDate).getTime() + durationDays(w) * 86400000)));
     // Ensure today is always visible
     if (today < minDate) minDate = new Date(today.getTime() - 3 * 86400000);
     if (today > maxDate) maxDate = new Date(today.getTime() + 7 * 86400000);
@@ -260,7 +275,7 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
           svg += `<text x="${x + 2}" y="${HEADER_H - 4}" fill="#94a3b8" font-size="9">${tickDate.getDate()}</text>`;
         }
       }
-      tickDate.setDate(tickDate.getDate() + 1);
+      tickDate.setDate(tickDate.getDate() + Math.max(1, Math.ceil(totalDays / 365)));
     }
 
     // Work order rows
@@ -295,7 +310,7 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
         const barW    = Math.max(4, x2 - x1);
         const barY    = y + 8;
         const barH    = ROW_H - 16;
-        const color   = STATUS_COLOR[wo.status] || STATUS_COLOR.DRAFT;
+        const color   = Object.hasOwn(STATUS_COLOR, wo.status) ? STATUS_COLOR[wo.status] : STATUS_COLOR.DRAFT;
 
         svg += `<rect x="${x1}" y="${barY}" width="${barW}" height="${barH}" fill="${color}" rx="3" opacity="0.85"/>`;
 
@@ -355,7 +370,7 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
 
     return `<div class="timeline">` + wos.map(wo => {
       const days   = durationDays(wo);
-      const startD = wo.scheduledDate ? new Date(wo.scheduledDate) : null;
+      const startD = validDate(wo.scheduledDate);
       const endD   = startD ? new Date(startD.getTime() + days * 86400000) : null;
 
       // Determine timeline dot variant
@@ -372,9 +387,9 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
         <div class="timeline-dot ${dotCls}"></div>
         <div class="csp-style-59eddc679e">
           <div class="csp-style-ab13cc92b8">
-            <span class="csp-style-db0fc20d83">${wo.workOrderCode || '—'}</span>
-            <span class="csp-style-8a42a20d82">${(wo.type || '').replace(/_/g, ' ')}</span>
-            ${badge(wo.status)}
+            <span class="csp-style-db0fc20d83">${esc(wo.workOrderCode || '—')}</span>
+            <span class="csp-style-8a42a20d82">${esc((wo.type || '').replace(/_/g, ' '))}</span>
+            ${safeBadge(wo.status)}
           </div>
           <div class="csp-style-c520067ed4">
             ${startD ? startD.toLocaleDateString() : '—'} → ${endD ? endD.toLocaleDateString() : '—'}
@@ -393,18 +408,18 @@ const ViewSchedule = globalThis.ViewSchedule = (() => {
 
     return wos.map(wo => {
       const days    = durationDays(wo);
-      const color   = STATUS_COLOR[wo.status] || STATUS_COLOR.DRAFT;
-      const startD  = wo.scheduledDate ? new Date(wo.scheduledDate) : null;
+      const color   = Object.hasOwn(STATUS_COLOR, wo.status) ? STATUS_COLOR[wo.status] : STATUS_COLOR.DRAFT;
+      const startD  = validDate(wo.scheduledDate);
       const endD    = startD ? new Date(startD.getTime() + days * 86400000) : null;
       const statusLabel = (wo.status || '').replace(/_/g, ' ');
 
       return `<tr>
-        <td class="font-mono csp-style-f735daf651">${wo.workOrderCode || '—'}</td>
-        <td class="csp-style-7962ce13f7">${(wo.type || '').replace(/_/g, ' ')}</td>
+        <td class="font-mono csp-style-f735daf651">${esc(wo.workOrderCode || '—')}</td>
+        <td class="csp-style-7962ce13f7">${esc((wo.type || '').replace(/_/g, ' '))}</td>
         <td>
           <span class="csp-style-22ad1b46d7">
             <span data-csp-style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${color};"></span>
-            ${statusLabel}
+            ${esc(statusLabel)}
           </span>
         </td>
         <td class="csp-style-7962ce13f7">${startD ? startD.toLocaleDateString() : '—'}</td>

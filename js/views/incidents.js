@@ -245,7 +245,8 @@ const ViewIncidents = globalThis.ViewIncidents = (() => {
           </div>
           <div class="form-group">
             <label for="inc-date" class="form-label">Incident Date *</label>
-            <input id="inc-date" class="form-control" type="date" value="${today}" required>
+            <input id="inc-date" class="form-control" type="datetime-local"
+              value="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,16)}" required>
           </div>
         </div>
         <div class="form-group">
@@ -262,7 +263,7 @@ const ViewIncidents = globalThis.ViewIncidents = (() => {
           </div>
           <div class="form-group">
             <label for="inc-proj" class="form-label">Project (optional)</label>
-            <select id="inc-proj" class="form-control">
+            <select id="inc-proj" class="form-control" required>
               <option value="">— None —</option>
               ${projOptions}
             </select>
@@ -341,6 +342,21 @@ const ViewIncidents = globalThis.ViewIncidents = (() => {
     const projId   = document.getElementById('inc-proj')?.value  || null;
     const injured  = document.getElementById('inc-injured')?.value?.trim() || null;
 
+    if (!Auth.canDo('manageSafety')) { toast('Permission denied', 'danger'); return; }
+    const lostDays = document.getElementById('inc-losttime')?.value;
+    if (!Number.isFinite(Date.parse(date)) || Date.parse(date) > Date.now() ||
+        (type === 'LOST_TIME' && SEVERITIES.indexOf(severity) < 2)) {
+      toast('Enter a past incident time and high or critical severity for lost-time incidents', 'danger'); return;
+    }
+    if (!projId || date > new Date().toISOString().slice(0, 10) ||
+        (lostDays && (!Number.isFinite(Number(lostDays)) || Number(lostDays) < 0)) ||
+        (type === 'LOST_TIME' && !(Number(lostDays) > 0))) {
+      toast('Select a project and valid incident date and lost time', 'danger'); return;
+    }
+    const wo = woId && WorkOrders.find(woId);
+    if (woId && (!wo || wo.projectId !== projId)) {
+      toast('Work order must belong to the selected project', 'danger'); return;
+    }
     if (!type || !title || !desc || !severity || !date) {
       toast('Fill all required fields', 'error');
       return;
@@ -360,6 +376,8 @@ const ViewIncidents = globalThis.ViewIncidents = (() => {
       reportedById:        u.id,
       injuredPersonName:   INJURED_TYPES.includes(type) ? injured : null,
       severity,
+      lostTimeInjury:      type === 'LOST_TIME',
+      medicalTreatmentRequired: type === 'MEDICAL_TREATMENT' || type === 'LOST_TIME',
       status:              'OPEN',
       rootCause:    null,
       correctionAction:   null,
@@ -453,6 +471,22 @@ const ViewIncidents = globalThis.ViewIncidents = (() => {
     const root     = document.getElementById('upd-root')?.value?.trim();
     const actions  = document.getElementById('upd-actions')?.value?.trim();
 
+    if (!Auth.canDo('manageSafety')) { toast('Permission denied', 'danger'); return; }
+    if (!STATUSES.includes(status) || !SEVERITIES.includes(severity)) { toast('Invalid incident status or severity', 'danger'); return; }
+    const next = { OPEN: ['UNDER_INVESTIGATION'], UNDER_INVESTIGATION: ['CORRECTIVE_ACTION'],
+      CORRECTIVE_ACTION: ['CLOSED'], CLOSED: [] };
+    if (status !== inc.status && !(next[inc.status] || []).includes(status)) {
+      toast('Complete investigation and corrective action before closing', 'danger'); return;
+    }
+    if (inc.type === 'LOST_TIME' && SEVERITIES.indexOf(severity) < 2) {
+      toast('Lost-time incidents require high or critical severity', 'danger'); return;
+    }
+    if (inc.status === 'CLOSED' && (status !== 'CLOSED' || SEVERITIES.indexOf(severity) < SEVERITIES.indexOf(inc.severity))) {
+      toast('Closed incidents cannot be reopened or downgraded here', 'danger'); return;
+    }
+    if (status === 'CLOSED' && (!root || !actions)) {
+      toast('Root cause and corrective actions are required to close an incident', 'danger'); return;
+    }
     const now   = new Date().toISOString();
     const patch = {
       status,

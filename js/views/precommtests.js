@@ -2154,6 +2154,10 @@ const ViewPreCommTests = globalThis.ViewPreCommTests = (() => {
     const date    = _v('pct-date');
     const result  = _v('pct-result');
     if (!tx || !type || !date || !result) { toast('Transformer, type, date and result are required', 'error'); return; }
+    const humidity = _n('pct-humidity');
+    if (humidity != null && (!Number.isFinite(humidity) || humidity < 0 || humidity > 100)) {
+      toast('Humidity must be between 0 and 100%.', 'error'); return;
+    }
     if (type === 'VECTOR_GROUP' && _v('pct-vg-match') === 'NO' && result === 'PASS') {
       toast('Vector group mismatch cannot be recorded as PASS', 'error'); return;
     }

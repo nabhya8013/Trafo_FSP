@@ -15,7 +15,7 @@ const ViewOilTreatment = globalThis.ViewOilTreatment = (() => {
 
   const TREATMENT_TYPES = [
     'FILTRATION', 'DEGASSING', 'DEHYDRATION',
-    'RECONDITIONING', 'REGENERATION', 'TOP_UP', 'DRAIN',
+    'RECONDITIONING', 'REGENERATION', 'TOP_UP', 'DRAIN', 'HOT_OIL_CIRCULATION',
   ];
 
   const TYPE_LABELS = {
@@ -604,6 +604,11 @@ const ViewOilTreatment = globalThis.ViewOilTreatment = (() => {
               ${workOrders.map(wo => `<option value="${wo.id}">${wo.workOrderCode}</option>`).join('')}
             </select>
           </div>
+          <div class="form-group"><label for="otl-witness">Witness</label>
+            <select id="otl-witness" name="witnessId">
+              <option value="">— Not selected —</option>
+              ${users.map(u => `<option value="${u.id}">${esc(u.fullName)}</option>`).join('')}
+            </select></div>
         </div>
 
         <div class="form-group">
@@ -623,6 +628,7 @@ const ViewOilTreatment = globalThis.ViewOilTreatment = (() => {
 
   function createLog(event, transformerId) {
     event.preventDefault();
+    if (!Auth.canDo('manageOilOps')) { toast('Permission denied', 'danger'); return; }
     const fd  = new FormData(event.target);
     const u   = Auth.currentUser();
 
@@ -633,6 +639,25 @@ const ViewOilTreatment = globalThis.ViewOilTreatment = (() => {
     }
     if (fd.get('status') === 'COMPLETED' && !endTime) {
       toast('A completed session needs an end time', 'danger'); return;
+    }
+    if (fd.get('witnessId') && fd.get('witnessId') === fd.get('operatorId')) {
+      toast('Operator and witness must be different people', 'danger'); return;
+    }
+    if (fd.get('workOrderId') && DB.find('workOrders', fd.get('workOrderId'))?.transformerId !== transformerId) {
+      toast('Select a work order for this transformer', 'danger'); return;
+    }
+    if (fd.get('status') !== 'PLANNED' &&
+        ((startTime && new Date(startTime).getTime() > Date.now() + 3600000) ||
+         (endTime && new Date(endTime).getTime() > Date.now() + 3600000))) {
+      toast('Actual treatment times cannot be in the future', 'danger'); return;
+    }
+    if (fd.get('status') === 'COMPLETED' &&
+        (!fd.get('finalBDV_kV') || !fd.get('finalMoisture_ppm'))) {
+      toast('Completed treatment requires final BDV and moisture readings', 'danger'); return;
+    }
+    if (['initialBDV_kV','finalBDV_kV'].some(k => fd.get(k) && Number(fd.get(k)) > 100) ||
+        ['initialMoisture_ppm','finalMoisture_ppm'].some(k => fd.get(k) && Number(fd.get(k)) > 500)) {
+      toast('BDV must be 0–100 kV and moisture 0–500 ppm', 'danger'); return;
     }
     const duration  = _calcDuration(startTime, endTime);
 
@@ -646,6 +671,7 @@ const ViewOilTreatment = globalThis.ViewOilTreatment = (() => {
       transformerId,
       workOrderId:            fd.get('workOrderId')       || null,
       operatorId:             fd.get('operatorId')        || null,
+      witnessId:              fd.get('witnessId')         || null,
       startTime,
       endTime,
       duration_hrs:           duration,
@@ -676,21 +702,52 @@ const ViewOilTreatment = globalThis.ViewOilTreatment = (() => {
   /* ── Advance status ──────────────────────────────────────────────────── */
 
   function updateStatus(logId, transformerId) {
+    if (!Auth.canDo('manageOilOps')) { toast('Permission denied', 'danger'); return; }
     const l = DB.all('oilTreatmentLogs').find(r => r.id === logId);
     if (!l) { toast('Log entry not found', 'danger'); return; }
 
     const next = STATUS_FLOW[l.status];
     if (!next) { toast('Session is already completed', 'info'); return; }
+    if (next === 'COMPLETED') {
+      const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,16);
+      Modal.open('Complete Oil Treatment', `<form id="otl-complete-form">
+        <div class="form-group"><label>End time</label><input name="endTime" type="datetime-local" required value="${local}"></div>
+        <div class="form-group"><label>Final BDV (kV)</label><input name="finalBDV" type="number" min="0" max="100" step="any" required value="${l.finalBDV_kV ?? ''}"></div>
+        <div class="form-group"><label>Final moisture (ppm)</label><input name="finalMoisture" type="number" min="0" max="500" step="any" required value="${l.finalMoisture_ppm ?? ''}"></div>
+        <div class="form-group"><label>Final colour (1–8)</label><input name="finalColor" type="number" min="0.5" max="8" step="any" value="${l.finalColor ?? ''}"></div>
+        <button type="submit" class="btn btn-primary">Complete session</button>
+      </form>`);
+      document.getElementById('otl-complete-form').addEventListener('submit', e => {
+        e.preventDefault();
+        if (!Auth.canDo('manageOilOps')) return;
+        const current = DB.find('oilTreatmentLogs', logId);
+        if (!current || current.status !== 'IN_PROGRESS') return;
+        const fd = new FormData(e.target);
+        const end = new Date(fd.get('endTime'));
+        if (!current.startTime || end <= new Date(current.startTime) || end.getTime() > Date.now() + 3600000) {
+          toast('End time must follow start time and cannot be in the future', 'danger'); return;
+        }
+        const finalBDV = Number(fd.get('finalBDV')), finalMoisture = Number(fd.get('finalMoisture'));
+        const patch = { status: 'COMPLETED', endTime: end.toISOString(),
+          finalBDV_kV: finalBDV, finalMoisture_ppm: finalMoisture,
+          finalColor: fd.get('finalColor') === '' ? null : Number(fd.get('finalColor')),
+          duration_hrs: _calcDuration(current.startTime, end.toISOString()),
+          bdvImprovement_pct: _calcBDVImprovement(current.initialBDV_kV, finalBDV),
+          moistureReduction_pct: _calcMoistureReduction(current.initialMoisture_ppm, finalMoisture) };
+        DB.update('oilTreatmentLogs', logId, patch);
+        DB.audit(Auth.currentUser().id, 'OilTreatmentLog', logId, 'STATUS_CHANGE', current, { ...current, ...patch });
+        Modal.close();
+        toast('Session completed', 'success');
+        _renderForTransformer(transformerId || current.transformerId);
+      });
+      return;
+    }
 
     const u    = Auth.currentUser();
     const prev = { ...l };
 
     const patch = { status: next };
     if (next === 'IN_PROGRESS' && !l.startTime) patch.startTime = now();
-    if (next === 'COMPLETED') {
-      patch.endTime = (l.endTime && (!l.startTime || new Date(l.endTime) > new Date(l.startTime))) ? l.endTime : now();
-      if (l.startTime) patch.duration_hrs = _calcDuration(l.startTime, patch.endTime);
-    }
 
     DB.update('oilTreatmentLogs', logId, patch);
     DB.audit(u.id, 'OilTreatmentLog', logId, 'STATUS_CHANGE', prev, { ...l, ...patch });

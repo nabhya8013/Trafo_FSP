@@ -71,7 +71,7 @@ const LazyViews = (() => {
   /* Everything the app can lazily load */
   const MANIFEST = [...new Set(Object.values(FILE_OF))];
 
-  const ASSET_V = '48';  // bump with each release — busts browser/SW caches
+  const ASSET_V = '49';  // bump with each release — busts browser/SW caches
   const _loaded   = new Set(['sync', 'notifications', 'search']); // eager in index.html
   const _inflight = new Map();   // file base → Promise
 

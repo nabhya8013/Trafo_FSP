@@ -54,10 +54,6 @@ const ViewVacuumProcessing = globalThis.ViewVacuumProcessing = (() => {
     if (!iso) return '—';
     return new Date(iso).toLocaleString('en-IN', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' });
   }
-  function fmtD(iso) {
-    if (!iso) return '—';
-    return new Date(iso).toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' });
-  }
   function canEditLogs() { return Auth.can(['ADMIN','SERVICE_MANAGER','MANUFACTURER_ENGINEER','QA_INSPECTOR']); }
   function gateEnforced() { return AdminSettings.feature('vacuumGateEnforcement') !== false; }
   function toLocalInput(iso) {
@@ -545,7 +541,7 @@ const ViewVacuumProcessing = globalThis.ViewVacuumProcessing = (() => {
     document.getElementById('vp-form').addEventListener('submit', e => {
       e.preventDefault();
       const data = collectForm();
-      if (!data.transformerId) { toast('Select a transformer', 'error'); return; }
+      if (!validateSession(data)) return;
       if (data.transformerId !== clearedTid && gateEnforced() && checkVacuumPrerequisites(data.transformerId).some(c => !c.ok)) {
         Modal.close();
         openAddGated(data.transformerId);
@@ -567,6 +563,7 @@ const ViewVacuumProcessing = globalThis.ViewVacuumProcessing = (() => {
     document.getElementById('vp-form').addEventListener('submit', e => {
       e.preventDefault();
       const data = collectForm();
+      if (!validateSession(data)) return;
       if (Auth.refuseMove(r, data.transformerId)) return;
       VL.update(id, data, Auth.currentUser().id);
       Modal.close();
@@ -574,8 +571,6 @@ const ViewVacuumProcessing = globalThis.ViewVacuumProcessing = (() => {
       render(data.transformerId);
     });
     _bindTypeToggle();
-    // Set correct section visibility
-    _onTypeChange(r.processType);
   }
 
   function _bindTypeToggle() {
@@ -897,6 +892,28 @@ const ViewVacuumProcessing = globalThis.ViewVacuumProcessing = (() => {
         <button type="submit" class="btn btn-primary">Save Log Entry</button>
       </div>
     </form>`;
+  }
+
+  function validateSession(data) {
+    if (!data.transformerId || !data.processType) { toast('Select a transformer and process type.', 'error'); return false; }
+    if (data.startTime && data.endTime && data.endTime <= data.startTime) {
+      toast('End time must be after start time.', 'error'); return false;
+    }
+    if (data.status === 'COMPLETED' && (!data.startTime || !data.endTime)) {
+      toast('Completed sessions require start and end times.', 'error'); return false;
+    }
+    if (data.oneMillibarAchievedAt && ((data.startTime && data.oneMillibarAchievedAt < data.startTime) ||
+        (data.endTime && data.oneMillibarAchievedAt > data.endTime))) {
+      toast('1 mbar time must fall within the session.', 'error'); return false;
+    }
+    const values = [data.holdDurationHrs, data.vacuumHoseDiameter, data.vacuumLevelMbar, data.vacuumLeakRate,
+      data.oltcOilVolumeL, data.oltcBdvPreKv, data.oltcBdvPostKv, data.moisturePpm, data.dryAirPressureKgCm2,
+      data.oilFillRateLhr, data.oilVolumeL, data.bdvKv, data.flowRateLhr, data.coreIrCcG, data.coreIrClG, data.coreIrCcCl];
+    if (values.some(v => v != null && (!Number.isFinite(v) || v < 0)) ||
+        (data.relativeHumidity != null && (data.relativeHumidity < 0 || data.relativeHumidity > 100))) {
+      toast('Check numeric readings and relative humidity.', 'error'); return false;
+    }
+    return true;
   }
 
   function collectForm() {

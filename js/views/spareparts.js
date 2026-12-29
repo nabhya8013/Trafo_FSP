@@ -664,13 +664,16 @@ const ViewSpareParts = globalThis.ViewSpareParts = (() => {
     if (!txType) { toast('Select a transaction type', 'danger'); return; }
     if (txType === 'ADJUSTMENT') {
       if (qtyRaw === '' || qtyRaw == null || !Number.isFinite(qty) || qty < 0) { toast('Enter a valid stock level (0 or more)', 'danger'); return; }
-    } else if (!qty || qty <= 0) { toast('Enter a valid quantity', 'danger'); return; }
+    } else if (!Number.isFinite(qty) || qty <= 0) { toast('Enter a valid quantity', 'danger'); return; }
     if (!date) { toast('Date is required', 'danger'); return; }
     if (refType && !refId) { toast('Select a reference or set Reference Type to None', 'danger'); return; }
 
     const part = DB.all('spareParts').find(x => x.id === partId);
     if (!part) { toast('Part not found', 'danger'); return; }
 
+    if (!['RECEIPT','RETURN','ISSUE','WRITE_OFF','ADJUSTMENT'].includes(txType)) {
+      toast('Invalid transaction type', 'danger'); return;
+    }
     const prevStock = Number(part.stockQty);
     let newStock = prevStock;
 

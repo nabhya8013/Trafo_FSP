@@ -53,6 +53,20 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
     COMPLETED: 'badge-success', IN_PROGRESS: 'badge-warning', PENDING: 'badge-default',
     HOLD: 'badge-danger', SKIPPED: 'badge-outline',
   };
+  const LEG_FIELDS = {
+    LEG_ROAD_TO_PORT: [['route','Road route'],['port','Receiving port']],
+    LEG_SHIP_LOADING: [['vessel','Vessel / voyage'],['lifting','Lifting plan reference']],
+    LEG_AT_SEA: [['vessel','Vessel / voyage'],['seaCondition','Sea conditions']],
+    LEG_PORT_UNLOADING: [['port','Port'],['handover','Handover reference']],
+    LEG_ROAD_TO_SITE: [['route','Road route'],['vehicle','Vehicle registration']],
+    LEG_ROAD_TO_RAIL: [['route','Road route'],['railHead','Rail head']],
+    LEG_RAIL: [['wagon','Wagon / train reference'],['railHead','Rail destination']],
+    LEG_ROAD_TO_AIRPORT: [['route','Road route'],['airport','Airport']],
+    LEG_AIR: [['flight','Flight / air waybill'],['airport','Airport']],
+    LEG_AIRPORT_TO_SITE: [['route','Road route'],['vehicle','Vehicle registration']],
+    IN_TRANSIT: [['route','Road route'],['vehicle','Vehicle registration']],
+    AT_DESTINATION: [['handover','Site handover reference']],
+  };
 
   /* ── Domain helpers ─────────────────────────────────────────────────── */
   const TL = {
@@ -271,6 +285,7 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
     if (!Auth.canDo('manageOperations')) { toast('Permission denied', 'error'); return; }
     const existing = existingId ? TL.find(existingId) : null;
     const tx = DB.find('transformers', transformerId);
+    if (existingId && (!existing || existing.transformerId !== transformerId || existing.phase !== phase)) return;
     const transportType = existing?.transportType || _getTxConfig(transformerId) || 'ROAD';
 
     Modal.open(
@@ -313,20 +328,21 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
     const nowDT = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}T${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
 
     let html = `
+      <form id="tl-form" data-csp-onsubmit="${sealDelegatedAction`event.preventDefault(); ViewTransportationLog._save('${existing?.id||''}','${phase}')`}">
       <div class="form-section-title">Event Details</div>
       <div class="form-row">
-        <div class="form-group"><label for="tl-tx">Transformer *</label><select id="tl-tx">${txOpts}</select></div>
+        <div class="form-group"><label for="tl-tx">Transformer *</label><select id="tl-tx" ${existing ? 'disabled' : ''}>${txOpts}</select></div>
         <div class="form-group"><label>Phase</label><input class="csp-style-85caad1aac" type="text" value="${_phaseLabel(phase)}" readonly / aria-label="Phase"></div>
       </div>
       <div class="form-row">
         <div class="form-group"><label for="tl-dt">Date &amp; Time *</label><input type="datetime-local" id="tl-dt" value="${existing?.eventDate?.slice(0,16)||nowDT}" required /></div>
-        <div class="form-group"><label for="tl-by">Performed By</label><input type="text" id="tl-by" value="${existing?.performedBy||''}" placeholder="Name / Designation" /></div>
+        <div class="form-group"><label for="tl-by">Performed By</label><input type="text" id="tl-by" value="${esc(existing?.performedBy || '')}" placeholder="Name / Designation" /></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label for="tl-location">Current Location / Checkpoint</label><input type="text" id="tl-location" value="${existing?.currentLocation||''}" placeholder="e.g. Nagpur, 320 km from factory" /></div>
+        <div class="form-group"><label for="tl-location">Current Location / Checkpoint</label><input type="text" id="tl-location" value="${esc(existing?.currentLocation || '')}" placeholder="e.g. Nagpur, 320 km from factory" /></div>
         <div class="form-group"><label for="tl-status">Status</label>
           <select id="tl-status">
-            ${['IN_PROGRESS','COMPLETED','HOLD','PENDING','SKIPPED'].map(s => `<option value="${s}" ${(existing?.status||'IN_PROGRESS')===s?'selected':''}>${s.replace('_',' ')}</option>`).join('')}
+            ${['PENDING','IN_PROGRESS','COMPLETED','HOLD','SKIPPED'].map(s => `<option value="${s}" ${(existing?.status||'PENDING')===s?'selected':''}>${s.replace('_',' ')}</option>`).join('')}
           </select>
         </div>
       </div>`;
@@ -341,18 +357,18 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
               ${TRANSPORT_TYPES.map(t => `<option value="${t.value}" ${(existing?.transportType||transportType)===t.value?'selected':''}>${t.icon} ${t.label}</option>`).join('')}
             </select>
           </div>
-          <div class="form-group"><label for="tl-distance">Transport Distance (km)</label><input type="number" id="tl-distance" value="${existing?.distanceKm||''}" step="1" placeholder="e.g. 1400" /></div>
+          <div class="form-group"><label for="tl-distance">Transport Distance (km)</label><input type="number" id="tl-distance" value="${esc(existing?.distanceKm || '')}" step="1" placeholder="e.g. 1400" /></div>
         </div>
         <div class="form-row">
-          <div class="form-group"><label for="tl-eta-days">Estimated Travel Duration (days)</label><input type="number" id="tl-eta-days" value="${existing?.estimatedDays||''}" step="1" placeholder="e.g. 35" /></div>
-          <div class="form-group"><label for="tl-vehicle">Vehicle / Vessel Type</label><input type="text" id="tl-vehicle" value="${existing?.vehicleType||''}" placeholder="e.g. Low-bed trailer, 18-axle SPMT" /></div>
+          <div class="form-group"><label for="tl-eta-days">Estimated Travel Duration (days)</label><input type="number" id="tl-eta-days" value="${esc(existing?.estimatedDays || '')}" step="1" placeholder="e.g. 35" /></div>
+          <div class="form-group"><label for="tl-vehicle">Vehicle / Vessel Type</label><input type="text" id="tl-vehicle" value="${esc(existing?.vehicleType || '')}" placeholder="e.g. Low-bed trailer, 18-axle SPMT" /></div>
         </div>
         <div class="form-row">
           <div class="form-group"><label for="tl-weight">Transformer Weight (kg)</label><input type="number" id="tl-weight" value="${existing?.weightKg || (DB.find('transformers',transformerId)?.totalWeightKg ?? DB.find('transformers',transformerId)?.weightKg) || ''}" step="1" /></div>
-          <div class="form-group"><label for="tl-contractor">Transport Contractor</label><input type="text" id="tl-contractor" value="${existing?.transportContractor||''}" /></div>
+          <div class="form-group"><label for="tl-contractor">Transport Contractor</label><input type="text" id="tl-contractor" value="${esc(existing?.transportContractor || '')}" /></div>
         </div>
         <div class="form-row">
-          <div class="form-group"><label for="tl-permit">Transport Permit Number</label><input type="text" id="tl-permit" value="${existing?.transportPermitNo||''}" /></div>
+          <div class="form-group"><label for="tl-permit">Transport Permit Number</label><input type="text" id="tl-permit" value="${esc(existing?.transportPermitNo || '')}" /></div>
           <div class="form-group"><label for="tl-escort">Escort Required</label>
             <select id="tl-escort">
               <option value="NO" ${existing?.escortRequired==='NO'?'selected':''}>No</option>
@@ -363,17 +379,23 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
           </div>
         </div>
 
+        <div class="form-row">
+          <div class="form-group"><label for="tl-trailer-cap">Trailer capacity (t)</label><input id="tl-trailer-cap" type="number" min="0" step="any" value="${existing?.trailerCapacityT ?? ''}"></div>
+          <div class="form-group"><label for="tl-trailer-axles">Trailer axles</label><input id="tl-trailer-axles" type="number" min="1" step="1" value="${existing?.trailerAxles ?? ''}"></div>
+          <div class="form-group"><label for="tl-trailer-type">Trailer type</label><input id="tl-trailer-type" value="${esc(existing?.trailerType || '')}"></div>
+        </div>
+
         <div class="form-section-title">Shock Recorder Details</div>
         <p class="csp-style-3f317733c4">
           Shock recorder must be mounted, reset and started before loading. After placement at final destination,
           switch off and return to OEM for analysis. Procedure: refer OEM instructions.
         </p>
         <div class="form-row">
-          <div class="form-group"><label for="tl-sr-count">No. of Shock Recorders</label><input type="number" id="tl-sr-count" value="${existing?.shockRecorderCount||1}" min="1" max="4" /></div>
-          <div class="form-group"><label for="tl-sr-make">Shock Recorder Make</label><input type="text" id="tl-sr-make" value="${existing?.shockRecorderMake||''}" placeholder="e.g. Shock Watch, SpotSee" /></div>
+          <div class="form-group"><label for="tl-sr-count">No. of Shock Recorders</label><input type="number" id="tl-sr-count" value="${existing?.shockRecorderCount??1}" min="0" /></div>
+          <div class="form-group"><label for="tl-sr-make">Shock Recorder Make</label><input type="text" id="tl-sr-make" value="${esc(existing?.shockRecorderMake || '')}" placeholder="e.g. Shock Watch, SpotSee" /></div>
         </div>
         <div class="form-row">
-          <div class="form-group"><label for="tl-sr-serial">Shock Recorder Serial No.(s)</label><input type="text" id="tl-sr-serial" value="${existing?.shockRecorderSerial||''}" placeholder="e.g. SW-2024-001, SW-2024-002" /></div>
+          <div class="form-group"><label for="tl-sr-serial">Shock Recorder Serial No.(s)</label><input type="text" id="tl-sr-serial" value="${esc(existing?.shockRecorderSerial || '')}" placeholder="e.g. SW-2024-001, SW-2024-002" /></div>
           <div class="form-group"><label for="tl-sr-started">Recorder Started At (Date &amp; Time)</label><input type="datetime-local" id="tl-sr-started" value="${existing?.shockRecorderStartedAt?.slice(0,16)||''}" /></div>
         </div>
         <div class="form-row">
@@ -384,15 +406,28 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
               <option value="FAULT" ${existing?.shockRecorderStartStatus==='FAULT'?'selected':''}>Fault — defective</option>
             </select>
           </div>
-          <div class="form-group"><label for="tl-sr-threshold">G-Threshold Setting (g)</label><input type="number" id="tl-sr-threshold" value="${existing?.gThreshold||''}" step="0.1" placeholder="Per OEM spec" /></div>
+          <div class="form-group"><label for="tl-sr-threshold">G-Threshold Setting (g)</label><input type="number" id="tl-sr-threshold" value="${esc(existing?.gThreshold || '')}" step="0.1" placeholder="Per OEM spec" /></div>
         </div>
         <div class="form-row">
           <div class="form-group"><label for="tl-sr-loc-count">No. of Shock Recorder Reading Locations</label>
-            <input type="number" id="tl-sr-loc-count" min="1" value="${existing?.shockReadingLocations||''}" placeholder="Multimodal: one per mode shift" />
+            <input type="number" id="tl-sr-loc-count" min="1" value="${esc(existing?.shockReadingLocations || '')}" placeholder="Multimodal: one per mode shift" />
           </div>
           <div class="form-group"><label for="tl-press-loc-count">No. of Pressure Reading Locations</label>
-            <input type="number" id="tl-press-loc-count" min="1" value="${existing?.pressureReadingLocations||''}" placeholder="Pressure / dew point / humidity points" />
+            <input type="number" id="tl-press-loc-count" min="1" value="${esc(existing?.pressureReadingLocations || '')}" placeholder="Pressure / dew point / humidity points" />
           </div>
+        </div>
+        <div class="form-row">
+          ${['X','Y','Z'].map(axis => `<div class="form-group"><label for="tl-alarm-${axis}">Impact alarm ${axis} (g)</label>
+            <input id="tl-alarm-${axis}" type="number" min="0" step="any" value="${existing?.['impactAlarm'+axis] ?? ''}"></div>`).join('')}
+        </div>
+        <div class="form-row">
+          ${['HV','LV','Tertiary'].map(axis => `<div class="form-group"><label for="tl-pre-ir-${axis}">${axis} IR (MΩ)</label>
+            <input id="tl-pre-ir-${axis}" type="number" min="0" step="any" value="${existing?.['preloadIr'+axis] ?? ''}"></div>`).join('')}
+        </div>
+        <div class="form-row">
+          ${['Before','After'].map(x => `<div class="form-group"><label for="tl-ir-pressure-${x}">Pressure ${x.toLowerCase()} IR (PSI)</label>
+            <input id="tl-ir-pressure-${x}" type="number" min="0" step="any" value="${existing?.['irPressure'+x] ?? ''}"></div>`).join('')}
+          <div class="form-group"><label for="tl-dp-accept">Dew point acceptance (°C)</label><input id="tl-dp-accept" type="number" step="any" value="${existing?.dewPointAcceptanceC ?? ''}"></div>
         </div>
 
         <div id="tl-sfra-section" data-csp-style="${isMultimodal||isAir?'':'display:none'}">
@@ -410,7 +445,7 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
                 <option value="REQUIRED" ${existing?.sfraAtFactory==='REQUIRED'?'selected':''}>Required — pending</option>
               </select>
             </div>
-            <div class="form-group"><label for="tl-sfra-date">SFRA Date at Factory</label><input type="date" id="tl-sfra-date" value="${existing?.sfraFactoryDate||''}" /></div>
+            <div class="form-group"><label for="tl-sfra-date">SFRA Date at Factory</label><input type="date" id="tl-sfra-date" value="${esc(existing?.sfraFactoryDate || '')}" /></div>
           </div>
         </div>`;
     }
@@ -441,7 +476,7 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
               <option value="FAIL" ${existing?.irComparisonResult==='FAIL'?'selected':''}>Fail — &gt;10% or below minimum</option>
             </select>
           </div>
-          <div class="form-group"><label for="tl-ir-action">Action if Fail</label><input type="text" id="tl-ir-action" value="${existing?.irFailAction||''}" placeholder="e.g. Do not unload, contact OEM" /></div>
+          <div class="form-group"><label for="tl-ir-action">Action if Fail</label><input type="text" id="tl-ir-action" value="${esc(existing?.irFailAction || '')}" placeholder="e.g. Do not unload, contact OEM" /></div>
         </div>`;
     }
 
@@ -469,11 +504,11 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
               <option value="YES_PENDING" ${existing?.leakageDetected==='YES_PENDING'?'selected':''}>Yes — pending fix (HOLD)</option>
             </select>
           </div>
-          <div class="form-group"><label for="tl-leak-loc">Leakage Location (if any)</label><input type="text" id="tl-leak-loc" value="${existing?.leakageLocation||''}" /></div>
+          <div class="form-group"><label for="tl-leak-loc">Leakage Location (if any)</label><input type="text" id="tl-leak-loc" value="${esc(existing?.leakageLocation || '')}" /></div>
         </div>
         <div class="form-row">
-          <div class="form-group"><label for="tl-dp-make">Dew Point Meter Make</label><input type="text" id="tl-dp-make" value="${existing?.dewPointMeterMake||''}" placeholder="e.g. Vaisala HMT360" /></div>
-          <div class="form-group"><label for="tl-dp-cal">Dew Point Meter Calibration Expiry</label><input type="date" id="tl-dp-cal" value="${existing?.dewPointMeterCalibDate||''}" /></div>
+          <div class="form-group"><label for="tl-dp-make">Dew Point Meter Make</label><input type="text" id="tl-dp-make" value="${esc(existing?.dewPointMeterMake || '')}" placeholder="e.g. Vaisala HMT360" /></div>
+          <div class="form-group"><label for="tl-dp-cal">Dew Point Meter Calibration Expiry</label><input type="date" id="tl-dp-cal" value="${esc(existing?.dewPointMeterCalibDate || '')}" /></div>
         </div>`;
     }
 
@@ -499,7 +534,7 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
               <option value="">—</option>
               <option value="STABLE" ${existing?.pressureTrend==='STABLE'?'selected':''}>Stable (within tolerance)</option>
               <option value="SLIGHT_DROP" ${existing?.pressureTrend==='SLIGHT_DROP'?'selected':''}>Slight drop — monitoring</option>
-              <option value: value="SIGNIFICANT_DROP" ${existing?.pressureTrend==='SIGNIFICANT_DROP'?'selected':''}>Significant drop — action required</option>
+              <option value="SIGNIFICANT_DROP" ${existing?.pressureTrend==='SIGNIFICANT_DROP'?'selected':''}>Significant drop — action required</option>
               <option value="INCREASING" ${existing?.pressureTrend==='INCREASING'?'selected':''}>Increasing (temperature rise)</option>
             </select>
           </div>
@@ -565,8 +600,8 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
           Check tank pressure and CFT-IR before deciding to unload.
         </p>
         <div class="form-row">
-          <div class="form-group"><label for="tl-arr-date">Date of Receipt at Site</label><input type="date" id="tl-arr-date" value="${existing?.dateOfReceiptAtSite||''}" /></div>
-          <div class="form-group"><label for="tl-first-insp">Date of 1st Inspection after Receipt</label><input type="date" id="tl-first-insp" value="${existing?.dateOfFirstInspection||''}" /></div>
+          <div class="form-group"><label for="tl-arr-date">Date of Receipt at Site</label><input type="date" id="tl-arr-date" value="${esc(existing?.dateOfReceiptAtSite || '')}" /></div>
+          <div class="form-group"><label for="tl-first-insp">Date of 1st Inspection after Receipt</label><input type="date" id="tl-first-insp" value="${esc(existing?.dateOfFirstInspection || '')}" /></div>
         </div>
         <div class="form-row">
           <div class="form-group"><label for="tl-arr-psi">Tank Pressure on Arrival (PSI)</label><input type="number" id="tl-arr-psi" value="${existing?.tankPressureOnArrivalPsi??''}" step="0.1" /></div>
@@ -587,7 +622,7 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
               <option value="NO_HOLD" ${existing?.unloadingApproved==='NO_HOLD'?'selected':''}>No — HOLD, OEM review needed</option>
             </select>
           </div>
-          <div class="form-group"><label for="tl-cust-witness">Customer Inspection Witness</label><input type="text" id="tl-cust-witness" value="${existing?.customerWitnessAtArrival||''}" /></div>
+          <div class="form-group"><label for="tl-cust-witness">Customer Inspection Witness</label><input type="text" id="tl-cust-witness" value="${esc(existing?.customerWitnessAtArrival || '')}" /></div>
         </div>
         <div class="form-row">
           <div class="form-group">
@@ -602,7 +637,7 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
       html += `
         <div class="form-section-title">After Placement on Foundation</div>
         <div class="form-row">
-          <div class="form-group"><label for="tl-placed-date">Date Placed on Foundation</label><input type="date" id="tl-placed-date" value="${existing?.datePlacedOnFoundation||''}" /></div>
+          <div class="form-group"><label for="tl-placed-date">Date Placed on Foundation</label><input type="date" id="tl-placed-date" value="${esc(existing?.datePlacedOnFoundation || '')}" /></div>
           <div class="form-group"><label for="tl-found-type">Foundation Type</label>
             <select id="tl-found-type">
               <option value="PERMANENT" ${existing?.foundationType==='PERMANENT'?'selected':''}>Permanent foundation</option>
@@ -617,7 +652,7 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
         </p>
         <div class="form-row">
           <div class="form-group"><label for="tl-sr-off-dt">Shock Recorder Switched Off At</label><input type="datetime-local" id="tl-sr-off-dt" value="${existing?.shockRecorderRemovedAt?.slice(0,16)||''}" /></div>
-          <div class="form-group"><label for="tl-sr-removed-by">Removed By</label><input type="text" id="tl-sr-removed-by" value="${existing?.shockRecorderRemovedBy||''}" /></div>
+          <div class="form-group"><label for="tl-sr-removed-by">Removed By</label><input type="text" id="tl-sr-removed-by" value="${esc(existing?.shockRecorderRemovedBy || '')}" /></div>
         </div>
         <div class="form-row">
           <div class="form-group"><label for="tl-sr-dispatch">Shock Recorder Dispatched to OEM</label>
@@ -626,7 +661,7 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
               <option value="YES" ${existing?.shockRecorderDispatchedToOEM==='YES'?'selected':''}>Yes — dispatched</option>
             </select>
           </div>
-          <div class="form-group"><label for="tl-sr-dispatch-date">Dispatch Date</label><input type="date" id="tl-sr-dispatch-date" value="${existing?.shockRecorderDispatchDate||''}" /></div>
+          <div class="form-group"><label for="tl-sr-dispatch-date">Dispatch Date</label><input type="date" id="tl-sr-dispatch-date" value="${esc(existing?.shockRecorderDispatchDate || '')}" /></div>
         </div>
         <div class="form-row">
           <div class="form-group"><label for="tl-sr-oemresult">OEM Analysis Result (when received)</label>
@@ -655,6 +690,37 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
         </p>`;
     }
 
+    /* Route and handling evidence for each leg, including repeated transit readings. */
+    if (phase !== 'PRE_LOADING' && phase !== 'AFTER_UNLOADING') {
+      html += `<div class="form-row">${(LEG_FIELDS[phase] || []).map(([key,label]) => `
+        <div class="form-group"><label for="tl-specific-${key}">${label}</label>
+        <input id="tl-specific-${key}" value="${esc(existing?.legDetails?.[key] || '')}"></div>`).join('')}</div>`;
+      html += `
+        <div class="form-section-title">Route and handling evidence</div>
+        <div class="form-row">
+          <div class="form-group"><label for="tl-route-survey">Route survey reference</label><input id="tl-route-survey" value="${esc(existing?.routeSurveyRef || '')}"></div>
+          <div class="form-group"><label for="tl-leg-permit">Permit reference</label><input id="tl-leg-permit" value="${esc(existing?.legPermitRef || '')}"></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label for="tl-leg-shock">Maximum recorded shock (g)</label><input id="tl-leg-shock" type="number" min="0" step="any" value="${existing?.legMaxShockG ?? ''}"></div>
+          <div class="form-group"><label for="tl-leg-tilt">Maximum recorded tilt (°)</label><input id="tl-leg-tilt" type="number" min="0" max="180" step="any" value="${existing?.legMaxTiltDeg ?? ''}"></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label for="tl-leg-review">Recorder review</label><select id="tl-leg-review">
+            <option value="">Pending</option>
+            ${['ACCEPTABLE','INVESTIGATE','HOLD'].map(v => `<option value="${v}" ${existing?.legRecorderReview===v?'selected':''}>${v}</option>`).join('')}
+          </select></div>
+          <div class="form-group"><label for="tl-leg-ref">Recorder / photo evidence reference</label><input id="tl-leg-ref" value="${esc(existing?.legEvidenceRef || '')}"></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label for="tl-leg-sfra-ref">SFRA report reference</label><input id="tl-leg-sfra-ref" value="${esc(existing?.legSfraReportRef || '')}"></div>
+          <div class="form-group"><label for="tl-leg-sfra-result">SFRA comparison</label><select id="tl-leg-sfra-result">
+            <option value="">Pending</option>
+            ${['PASS','FAIL','WAIVED'].map(v => `<option value="${v}" ${existing?.legSfraComparison===v?'selected':''}>${v}</option>`).join('')}
+          </select></div>
+        </div>`;
+    }
+
     /* ── General notes (all phases) ─── */
     html += `
       <div class="form-section-title">Notes &amp; Observations</div>
@@ -665,11 +731,11 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
         </div>
       </div>
       <div class="csp-style-f1a7f8467d">
-        <button class="btn btn-secondary" data-csp-onclick="${sealDelegatedAction`Modal.close()`}">Cancel</button>
-        <button class="btn btn-primary" data-csp-onclick="${sealDelegatedAction`ViewTransportationLog._save('${existing?.id||''}','${phase}')`}">
+        <button type="button" class="btn btn-secondary" data-csp-onclick="${sealDelegatedAction`Modal.close()`}">Cancel</button>
+        <button type="button" class="btn btn-primary" data-csp-onclick="${sealDelegatedAction`ViewTransportationLog._save('${existing?.id||''}','${phase}')`}">
           ${existing?.id ? 'Update' : 'Save'} Entry
         </button>
-      </div>`;
+      </div></form>`;
 
     return html;
   }
@@ -682,9 +748,18 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
 
   function _save(editId, phase) {
     if (!Auth.canDo('manageOperations')) { toast('Permission denied', 'error'); return; }
+    const form = document.getElementById('tl-form');
+    if (form && !form.reportValidity()) return;
     const tx  = _v('tl-tx');
     const dt  = _v('tl-dt');
     if (!tx || !dt) { toast('Transformer and date/time are required', 'error'); return; }
+    if (!Object.hasOwn(PHASE_META, phase) || !DB.find('transformers', tx)) return;
+    if (editId && (TL.find(editId)?.transformerId !== tx || TL.find(editId)?.phase !== phase)) return;
+    if (_n('tl-dp-initial') != null && _n('tl-dp-accept') != null &&
+        _n('tl-dp-initial') > _n('tl-dp-accept')) {
+      toast('Measured dew point exceeds the acceptance limit', 'warning');
+      if (_v('tl-status') === 'COMPLETED') return;
+    }
 
     const data = {
       transformerId:               tx,
@@ -763,8 +838,33 @@ const ViewTransportationLog = globalThis.ViewTransportationLog = (() => {
       shockRecorderOEMResult:      _v('tl-sr-oemresult') || null,
       tankCentring:                _v('tl-centring') || null,
       railLevelnessMm:             _n('tl-levelness'),
+      routeSurveyRef:              _v('tl-route-survey'),
+      legPermitRef:                _v('tl-leg-permit'),
+      legMaxShockG:                _n('tl-leg-shock'),
+      legMaxTiltDeg:               _n('tl-leg-tilt'),
+      legRecorderReview:           _v('tl-leg-review'),
+      legEvidenceRef:              _v('tl-leg-ref'),
+      legSfraReportRef:            _v('tl-leg-sfra-ref'),
+      legSfraComparison:           _v('tl-leg-sfra-result'),
     };
+    if (phase === 'PRE_LOADING') {
+      Object.assign(data, { trailerCapacityT: _n('tl-trailer-cap'), trailerAxles: _n('tl-trailer-axles'),
+        trailerType: _v('tl-trailer-type'), dewPointAcceptanceC: _n('tl-dp-accept'),
+        irPressureBefore: _n('tl-ir-pressure-Before'), irPressureAfter: _n('tl-ir-pressure-After') });
+      for (const axis of ['X','Y','Z']) data['impactAlarm'+axis] = _n('tl-alarm-'+axis);
+      for (const axis of ['HV','LV','Tertiary']) data['preloadIr'+axis] = _n('tl-pre-ir-'+axis);
+    }
+    if (LEG_FIELDS[phase]) {
+      data.legDetails = Object.fromEntries(LEG_FIELDS[phase].map(([key]) => [key, _v('tl-specific-'+key)]));
+    }
 
+    const controls = {"status": "tl-status", "performedBy": "tl-by", "currentLocation": "tl-location", "notes": "tl-notes", "transportType": "tl-transport-type", "distanceKm": "tl-distance", "estimatedDays": "tl-eta-days", "vehicleType": "tl-vehicle", "weightKg": "tl-weight", "transportContractor": "tl-contractor", "transportPermitNo": "tl-permit", "escortRequired": "tl-escort", "shockRecorderCount": "tl-sr-count", "shockRecorderMake": "tl-sr-make", "shockRecorderSerial": "tl-sr-serial", "shockRecorderStartedAt": "tl-sr-started", "shockRecorderStartStatus": "tl-sr-status", "gThreshold": "tl-sr-threshold", "shockReadingLocations": "tl-sr-loc-count", "pressureReadingLocations": "tl-press-loc-count", "sfraAtFactory": "tl-sfra-done", "sfraFactoryDate": "tl-sfra-date", "cftVoltageKv": "tl-cft-volt", "cftAmbientTempC": "tl-cft-amb", "irCCG": "tl-ir-ccg", "irCLG": "tl-ir-clg", "irCCCL": "tl-ir-cccl", "irComparisonResult": "tl-ir-result", "irFailAction": "tl-ir-action", "dryAirPressurePsi": "tl-da-psi", "dryAirPressureAfter24hPsi": "tl-da-psi-24h", "dewPointInitialC": "tl-dp-initial", "dewPointAfter24hC": "tl-dp-24h", "leakageDetected": "tl-leakage", "leakageLocation": "tl-leak-loc", "dewPointMeterMake": "tl-dp-make", "dewPointMeterCalibDate": "tl-dp-cal", "tankPressurePsi": "tl-tank-psi", "ambientTempC": "tl-amb-temp", "dewPointC": "tl-dp-transit", "distanceCoveredKm": "tl-odo", "pressureTrend": "tl-psi-trend", "vehicleCondition": "tl-vehicle-cond", "reportSentToOEM": "tl-oem-report", "oemAcknowledgement": "tl-oem-ack", "sfraRequiredAtLeg": "tl-sfra-req", "sfraLegStatus": "tl-sfra-status", "dateOfReceiptAtSite": "tl-arr-date", "dateOfFirstInspection": "tl-first-insp", "tankPressureOnArrivalPsi": "tl-arr-psi", "shockRecorderArrivalStatus": "tl-sr-arr-status", "unloadingApproved": "tl-unload-ok", "customerWitnessAtArrival": "tl-cust-witness", "physicalDamageNotes": "tl-damage", "datePlacedOnFoundation": "tl-placed-date", "foundationType": "tl-found-type", "shockRecorderRemovedAt": "tl-sr-off-dt", "shockRecorderRemovedBy": "tl-sr-removed-by", "shockRecorderDispatchedToOEM": "tl-sr-dispatch", "shockRecorderDispatchDate": "tl-sr-dispatch-date", "shockRecorderOEMResult": "tl-sr-oemresult", "tankCentring": "tl-centring", "railLevelnessMm": "tl-levelness", "routeSurveyRef": "tl-route-survey", "legPermitRef": "tl-leg-permit", "legMaxShockG": "tl-leg-shock", "legMaxTiltDeg": "tl-leg-tilt", "legRecorderReview": "tl-leg-review", "legEvidenceRef": "tl-leg-ref", "legSfraReportRef": "tl-leg-sfra-ref", "legSfraComparison": "tl-leg-sfra-result"};
+    for (const [key, id] of Object.entries(controls)) {
+      if (!document.getElementById(id)) delete data[key];
+    }
+    if (phase !== 'PRE_LOADING') {
+      delete data.transportType;
+    }
     if (editId) {
       TL.update(editId, data);
       toast('Entry updated', 'success');

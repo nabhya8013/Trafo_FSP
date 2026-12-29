@@ -798,7 +798,11 @@ const ViewAlarmManager = globalThis.ViewAlarmManager = (() => {
     const alarmType = document.getElementById('ac-type')?.value;
     if (!alarmType) { toast('Select an alarm type', 'danger'); return; }
 
-    const threshold   = parseFloat(document.getElementById('ac-threshold')?.value) || 0;
+    const rawThreshold = document.getElementById('ac-threshold')?.value;
+    const threshold = Number(rawThreshold);
+    if (rawThreshold == null || rawThreshold === '' || !Number.isFinite(threshold) || threshold < 0 || !ALARM_META[alarmType]) {
+      toast('Enter a valid non-negative threshold and alarm type', 'danger'); return;
+    }
     const unit        = (document.getElementById('ac-unit')?.value || '').trim();
     const isEnabled   = document.getElementById('ac-enabled')?.checked !== false;
     const notifyRoles = Array.from(

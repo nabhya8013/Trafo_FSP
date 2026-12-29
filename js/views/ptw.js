@@ -266,7 +266,17 @@ const ViewPTW = globalThis.ViewPTW = (() => {
     if (!(NEXT[cur.status] || []).includes(newStatus)) { toast('Invalid status change', 'danger'); render(); return; }
     if (newStatus === 'ISSUED' && Auth.wrote(cur)) { toast('Someone other than the person who prepared this permit must issue it', 'danger'); return; }
     if (newStatus === 'ISSUED' && !cur.hazardType?.length) { toast('Identify the hazards before issuing the permit', 'danger'); return; }
-    if ((newStatus === 'ISSUED' || newStatus === 'ACTIVE') && cur.validTo && new Date(cur.validTo) < new Date()) {
+    if (['ISSUED','ACTIVE'].includes(newStatus) && (!cur.workDescription?.trim() ||
+        !cur.issuedToId || !cur.validFrom || !cur.validTo ||
+        !Number.isFinite(Date.parse(cur.validFrom)) || !Number.isFinite(Date.parse(cur.validTo)) ||
+        Date.parse(cur.validTo) <= Date.parse(cur.validFrom) ||
+        (cur.safetyObserverRequired && !cur.safetyObserverName?.trim()))) {
+      toast('Complete permit details, validity dates and required observer before issuing or activating', 'danger'); return;
+    }
+    if (newStatus === 'ACTIVE' && Date.parse(cur.validFrom) > Date.now()) {
+      toast('Permit is not valid yet', 'danger'); return;
+    }
+    if ((newStatus === 'ISSUED' || newStatus === 'ACTIVE') && cur.validTo && new Date(cur.validTo) <= new Date()) {
       toast('Permit validity has expired - edit Valid To before issuing/activating', 'danger');
       return;
     }

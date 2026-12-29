@@ -190,6 +190,7 @@ const ViewFoundationCheck = globalThis.ViewFoundationCheck = (() => {
           <div class="card-body">
             ${kv('Foundation Flatness',  c.flatnessMm != null ? c.flatnessMm + ' mm' : '—')}
             ${kv('Rail Alignment',       c.railAlignMm != null ? c.railAlignMm + ' mm' : '—')}
+            ${kv('Grouting Strength', c.groutingStrengthMpa != null ? c.groutingStrengthMpa + ' MPa' : '—')}
             ${kv('Rail Level',           c.railLevelMm != null ? c.railLevelMm + ' mm' : '—')}
             ${kv('Surface Condition',    c.surfaceCondition || '—')}
             ${kv('Drain Pit Clear',      c.drainPitClear != null ? (c.drainPitClear ? 'Yes' : 'No') : '—')}
@@ -201,6 +202,7 @@ const ViewFoundationCheck = globalThis.ViewFoundationCheck = (() => {
         <div class="card">
           <div class="card-header"><h3 class="card-title">Civil & Earthing</h3></div>
           <div class="card-body">
+            ${kv('Earthing Connected', c.earthingConnected != null ? (c.earthingConnected ? 'Yes' : 'No') : '—')}
             ${kv('Earth Pit Ready',        c.earthPitReady != null ? (c.earthPitReady ? 'Yes' : 'No') : '—')}
             ${kv('Cable Trench Clear',     c.cableTrenchClear != null ? (c.cableTrenchClear ? 'Yes' : 'No') : '—')}
             ${kv('Firewall Erected',       c.firewallErected != null ? (c.firewallErected ? 'Yes' : 'No') : '—')}
@@ -283,6 +285,11 @@ const ViewFoundationCheck = globalThis.ViewFoundationCheck = (() => {
         </div>
 
         <div class="form-group">
+          <label for="fc-groutingStrengthMpa">Grouting Strength (MPa)</label>
+          <input type="number" id="fc-groutingStrengthMpa" min="0" max="80" step="0.1">
+        </div>
+
+        <div class="form-group">
           <label for="fc-surfaceCondition">Surface Condition</label>
           <select id="fc-surfaceCondition">
             <option value="">— select —</option>
@@ -304,6 +311,9 @@ const ViewFoundationCheck = globalThis.ViewFoundationCheck = (() => {
         <div class="csp-style-068a8ddc17"><div class="form-section-title">Civil &amp; Earthing</div></div>
 
         <div class="csp-style-3788870d35">
+          <label class="csp-style-b471e2adb0">
+            <input type="checkbox" id="fc-earthingConnected"> Earthing Connected
+          </label>
           <label class="csp-style-b471e2adb0">
             <input type="checkbox" id="fc-earthPitReady"> Earth Pit Ready
           </label>
@@ -374,12 +384,12 @@ const ViewFoundationCheck = globalThis.ViewFoundationCheck = (() => {
     // pre-fill after modal renders
     setTimeout(() => {
       ['transformerId','workOrderId','checkType','checkDate','placementType','checkedBy',
-       'flatnessMm','railAlignMm','railLevelMm','surfaceCondition','overallStatus','notes',
+       'flatnessMm','railAlignMm','railLevelMm','groutingStrengthMpa','surfaceCondition','overallStatus','notes',
        'accessRoadCondition','placementMethod'].forEach(f => {
         const el = document.getElementById('fc-'+f);
         if (el) el.value = c[f] ?? '';
       });
-      ['drainPitClear','anchorBoltsOk','earthPitReady','cableTrenchClear','firewallErected','oilContainmentReady'].forEach(f => {
+      ['drainPitClear','anchorBoltsOk','earthingConnected','earthPitReady','cableTrenchClear','firewallErected','oilContainmentReady'].forEach(f => {
         const el = document.getElementById('fc-'+f);
         if (el) el.checked = !!c[f];
       });
@@ -405,6 +415,8 @@ const ViewFoundationCheck = globalThis.ViewFoundationCheck = (() => {
       flatnessMm:         num('fc-flatnessMm'),
       railAlignMm:        num('fc-railAlignMm'),
       railLevelMm:        num('fc-railLevelMm'),
+      groutingStrengthMpa: num('fc-groutingStrengthMpa'),
+      earthingConnected:  document.getElementById('fc-earthingConnected')?.checked,
       surfaceCondition:   document.getElementById('fc-surfaceCondition')?.value || null,
       drainPitClear:      document.getElementById('fc-drainPitClear')?.checked,
       anchorBoltsOk:      document.getElementById('fc-anchorBoltsOk')?.checked,
@@ -419,6 +431,19 @@ const ViewFoundationCheck = globalThis.ViewFoundationCheck = (() => {
       notes:              document.getElementById('fc-notes')?.value.trim(),
     };
 
+    if ([data.flatnessMm, data.railAlignMm, data.railLevelMm].some(v => v != null && (!Number.isFinite(v) || v < 0))) {
+      toast('Deviation measurements must be finite, non-negative magnitudes.', 'error'); return;
+    }
+    if (data.groutingStrengthMpa != null && (!Number.isFinite(data.groutingStrengthMpa) || data.groutingStrengthMpa < 0 || data.groutingStrengthMpa > 80)) {
+      toast('Grouting strength must be between 0 and 80 MPa.', 'error'); return;
+    }
+    if (data.overallStatus === 'PASS' && (['WET', 'CRACKED'].includes(data.surfaceCondition) || data.accessRoadCondition === 'BLOCKED')) {
+      toast('A wet or damaged surface or blocked access road cannot be recorded as Pass.', 'error'); return;
+    }
+    if (data.workOrderId && WorkOrders.find(data.workOrderId)?.transformerId !== data.transformerId) {
+      toast('Work order must belong to the selected transformer.', 'error'); return;
+    }
+    if (editId && Auth.refuseMove(FoundationChecks.find(editId), data.transformerId)) return;
     const { valid, errors } = Validate.check(data, {
       transformerId: [Validate.required('Transformer')],
       checkType:     [Validate.required('Check Type')],
@@ -480,7 +505,7 @@ const ViewFoundationCheck = globalThis.ViewFoundationCheck = (() => {
         <td>${c.flatnessMm != null ? c.flatnessMm + ' mm' : '—'}</td>
         <td>${c.railAlignMm != null ? c.railAlignMm + ' mm' : '—'}</td>
         <td>${statusBadge(c.overallStatus)}</td>
-        <td>${c.checkedBy || '—'}</td>
+        <td>${esc(c.checkedBy || '—')}</td>
         <td class="csp-style-86abdab991">
           <button class="btn btn-xs btn-secondary" data-csp-onclick="${sealDelegatedAction`ViewFoundationCheck.renderDetail('${c.id}')`}">View</button>
           <button class="btn btn-xs btn-secondary" data-csp-onclick="${sealDelegatedAction`ViewFoundationCheck.openEdit('${c.id}')`}">Edit</button>

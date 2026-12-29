@@ -25,6 +25,7 @@ const ViewHandoverReport = globalThis.ViewHandoverReport = (() => {
     return new Date(str).toLocaleDateString('en-ZA', { day: '2-digit', month: 'short', year: 'numeric' });
   }
 
+  function now() { return new Date().toISOString(); }
   function todayStr() { return new Date().toISOString().slice(0, 10); }
 
   function canEditReports() { return Auth.can(['ADMIN', 'MANUFACTURER_ENGINEER', 'SERVICE_MANAGER']); }
@@ -66,7 +67,8 @@ const ViewHandoverReport = globalThis.ViewHandoverReport = (() => {
 
     const allSteps  = DB.all('commissioningSteps').filter(s => woIds.has(s.workOrderId));
     const allTests  = DB.all('testRecords').filter(t => woIds.has(t.workOrderId));
-    const punch     = DB.all('punchItems').filter(p => p.projectId === projectId && p.status !== 'CLOSED');
+    const punch     = DB.all('punchItems').filter(p =>
+      (p.projectId === projectId || woIds.has(p.workOrderId)) && !['CLOSED','RESOLVED','WAIVED'].includes(p.status));
     const warranty  = DB.all('warrantyClaims').filter(w => w.projectId === projectId);
     const spares    = DB.all('spareParts').filter(s => s.projectId === projectId);
     const teamIds   = new Set([project && project.managerId, project && project.safetyOfficerId]
@@ -404,6 +406,9 @@ const ViewHandoverReport = globalThis.ViewHandoverReport = (() => {
     const title = document.getElementById('hdr-title')?.value?.trim();
     if (!title) { toast('Report title is required', 'danger'); return; }
 
+    if ((document.getElementById('hdr-gendate')?.value || todayStr()) > todayStr()) {
+      toast('Generated date cannot be in the future', 'danger'); return;
+    }
     const actor = Auth.currentUser();
     const id    = uid();
     const rec   = {
@@ -458,6 +463,27 @@ const ViewHandoverReport = globalThis.ViewHandoverReport = (() => {
     const prev  = DB.find('handoverReports', reportId);
     if (!prev) { toast('Report not found', 'danger'); return; }
     if (prev.status === 'SIGNED') { toast('Signed reports cannot be edited', 'danger'); return; }
+    if ((document.getElementById('hdr-gendate')?.value || prev.generatedDate) > todayStr()) {
+      toast('Generated date cannot be in the future', 'danger'); return;
+    }
+    const revision = document.getElementById('hdr-rev')?.value || prev.revision;
+    if (prev.status === 'FINAL') {
+      if (revision === prev.revision || reportsForProject(projectId).some(r => r.revision === revision)) {
+        toast('Choose an unused revision to create a new draft', 'danger'); return;
+      }
+      const revised = { ...prev, id: uid(), reportNo: nextCode(), revision, status: 'DRAFT',
+        generatedById: actor.id, generatedDate: document.getElementById('hdr-gendate')?.value || todayStr(),
+        reportTitle: title, customerName: document.getElementById('hdr-custname')?.value?.trim() || '',
+        customerRepName: document.getElementById('hdr-custrep')?.value?.trim() || '',
+        mfrRepName: document.getElementById('hdr-mfrrep')?.value?.trim() || '',
+        tpiRepName: document.getElementById('hdr-tpirep')?.value?.trim() || '',
+        customerSignDate: null, mfrSignDate: null, tpiSignDate: null,
+        omManualChecklist: _omChecklist, remarks: document.getElementById('hdr-remarks')?.value?.trim() || '',
+        supersedesId: prev.id, createdAt: now(), updatedAt: now() };
+      DB.insert('handoverReports', revised);
+      DB.audit(actor.id, 'handoverReport', revised.id, 'CREATE', null, revised);
+      Modal.close(); toast('New draft revision created', 'success'); renderForProject(projectId); return;
+    }
     const patch = {
       reportTitle:      title,
       revision:         document.getElementById('hdr-rev')?.value || prev.revision,
@@ -483,10 +509,37 @@ const ViewHandoverReport = globalThis.ViewHandoverReport = (() => {
 
   function updateStatus(reportId, newStatus, projectId) {
     if (!canEditReports()) { toast('You do not have permission to change handover reports', 'danger'); return; }
+    const report = DB.find('handoverReports', reportId);
+    if (!report || report.projectId !== projectId || STATUS_FSM[report.status] !== newStatus) {
+      toast('Invalid handover status change', 'danger'); return;
+    }
+    if (report.generatedById === Auth.currentUser()?.id) {
+      toast('A different user must approve this report', 'danger'); return;
+    }
+    const woIds = new Set(DB.all('workOrders').filter(w => w.projectId === projectId).map(w => w.id));
+    if (['FINAL', 'SIGNED'].includes(newStatus)) {
+      const blockers = [];
+      if (!report.omManualChecklist?.length || report.omManualChecklist.some(i => !i.checked)) blockers.push('O&M checklist incomplete');
+      const openCritical = DB.all('defects').some(d => (d.projectId === projectId || woIds.has(d.workOrderId)) &&
+        d.severity === 'CRITICAL' && !['RESOLVED','CLOSED'].includes(d.status));
+      const openPunch = DB.all('punchItems').some(d => (d.projectId === projectId || woIds.has(d.workOrderId)) &&
+        ['CRITICAL','HIGH'].includes(d.priority) && !['RESOLVED','CLOSED','WAIVED'].includes(d.status));
+      if (openCritical || openPunch) blockers.push('Open critical defects or high priority punch items');
+      const signatures = DB.all('signatures');
+      if (!woIds.size || [...woIds].some(id => !signatures.some(s => s.workOrderId === id &&
+          s.status === 'COMPLETED' && s.signingChain?.length &&
+          ['MANUFACTURER_ENGINEER','QA_INSPECTOR','CUSTOMER_REP','SERVICE_MANAGER','PROJECT_MANAGER','PLANT_HEAD']
+            .every(role => s.signingChain.some(step => step.role === role)) &&
+          s.signingChain.every(step => step.status === 'SIGNED' || (step.status === 'WAIVED' && step.waiverReason?.trim()))))) {
+        blockers.push('Work order signing chains incomplete');
+      }
+      if (blockers.length) { toast(blockers.join('; '), 'danger'); return; }
+    }
     const labels = { FINAL: 'Mark this report as FINAL?', SIGNED: 'Mark this report as SIGNED? This is the final state.' };
     Modal.confirmDanger('Confirm Status Change', labels[newStatus] || `Set status to ${newStatus}?`, () => {
       const actor = Auth.currentUser();
       const prev  = DB.find('handoverReports', reportId);
+      if (!prev || STATUS_FSM[prev.status] !== newStatus) { toast('Report status has changed', 'danger'); return; }
       DB.update('handoverReports', reportId, { status: newStatus, updatedAt: now() });
       DB.audit(actor?.id, 'handoverReport', reportId, 'STATUS_CHANGE', { status: prev.status }, { status: newStatus });
       toast(`Report marked as ${newStatus}`, 'success');
@@ -599,7 +652,7 @@ const ViewHandoverReport = globalThis.ViewHandoverReport = (() => {
     /* Section 9 — O&M manuals */
     const omRows = (r.omManualChecklist || []).map(item => `<tr>
       <td class="csp-style-91a87015f4">${item.checked ? '&#10003;' : '&#9633;'}</td>
-      <td>${item.item}</td>
+      <td>${esc(item.item)}</td>
       <td>${item.checked ? 'Handed Over' : 'Pending'}</td>
     </tr>`).join('') || '<tr><td colspan="3">No checklist items defined</td></tr>';
 
@@ -620,7 +673,7 @@ const ViewHandoverReport = globalThis.ViewHandoverReport = (() => {
       <td class="csp-style-0eea1af0c3">
         <div class="csp-style-ea213e096a">${label}</div>
         <div class="csp-style-b034307b9b">
-          <div class="csp-style-0907ca87b4">${name || '___________________________'}</div>
+          <div class="csp-style-0907ca87b4">${esc(name || '___________________________')}</div>
           <div class="csp-style-2f24d24837">Date: ${date ? _fmtDate(date) : '_______________'}</div>
         </div>
       </td>`;
@@ -682,11 +735,11 @@ const ViewHandoverReport = globalThis.ViewHandoverReport = (() => {
       </div>
 
       <!-- Title -->
-      <h1>${r.reportTitle || 'Project Handover Report'}</h1>
+      <h1>${esc(r.reportTitle || 'Project Handover Report')}</h1>
       <div class="cover-meta">
         <div class="cover-meta-item"><div>Project Code</div><strong>${project.projectCode}</strong></div>
         <div class="cover-meta-item"><div>Project Title</div><strong>${esc(project.title || '—')}</strong></div>
-        <div class="cover-meta-item"><div>Client / Customer</div><strong>${r.customerName || project.clientName || '—'}</strong></div>
+        <div class="cover-meta-item"><div>Client / Customer</div><strong>${esc(r.customerName || project.clientName || '—')}</strong></div>
         <div class="cover-meta-item"><div>Substation</div><strong>${esc(project.substationName || '—')}</strong></div>
         <div class="cover-meta-item"><div>Voltage Level</div><strong>${project.voltageClass || project.voltageLevel || '—'}</strong></div>
         <div class="cover-meta-item"><div>Contract Ref</div><strong>${project.contractRef || project.contractNumber || '—'}</strong></div>

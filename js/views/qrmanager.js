@@ -1,11 +1,11 @@
 /**
  * views/qrmanager.js — QR Asset Manager
  *
- * Generate, display, and print QR-like asset labels for transformer assets.
+ * Generate, display, and print QR asset labels for transformer assets.
  * Works entirely from the existing transformers data — no new DB table needed.
  *
  * Each transformer's qrCodePayload field (e.g. "TRF:ABB-2025-TRF-001") is used
- * as the seed for the deterministic 21×21 QR-like SVG pattern.
+ * as the byte-mode QR payload.
  *
  * Public API:
  *   render()                       — card grid of all transformers
@@ -21,100 +21,95 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
   /* ── QR payload resolver ─────────────────────────────────────────────── */
   function resolvePayload(t) {
     // Prefer the dedicated qrCodePayload field; fall back to a generated string
-    if (t.qrCodePayload && t.qrCodePayload.trim()) return t.qrCodePayload.trim();
+    if (t.qrCodePayload && t.qrCodePayload.trim()) return t.qrCodePayload;
     const proj = t.projectId ? Projects.find(t.projectId) : null;
     const sub  = proj ? proj.substationName : 'UNKNOWN';
     return `TRF:${t.tagNumber}|S:${t.serialNumber}|MVA:${t.mvaRating}|${sub}`;
   }
 
-  /* ── String → 32-bit hash (djb2 variant) ────────────────────────────── */
-  function _hashStr(str) {
-    let h = 5381;
-    for (let i = 0; i < str.length; i++) {
-      h = ((h << 5) + h) ^ str.charCodeAt(i);
-      h |= 0; // keep 32-bit
+  // QR Code Model 2, byte mode, error correction L, versions 1–5.
+  // These versions each use one Reed–Solomon block.
+  function _buildMatrix(payload) {
+    const bytes = new TextEncoder().encode(String(payload));
+    const capacities = [19, 34, 55, 80, 108];
+    const eccLengths = [7, 10, 15, 20, 26];
+    const version = capacities.findIndex(n => bytes.length + 2 <= n) + 1;
+    if (!version) return null;
+    const capacity = capacities[version - 1];
+    const bits = [];
+    const append = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); };
+    append(4, 4);
+    append(bytes.length, 8);
+    bytes.forEach(b => append(b, 8));
+    append(0, Math.min(4, capacity * 8 - bits.length));
+    while (bits.length % 8) bits.push(0);
+    const data = [];
+    for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((v, b) => v * 2 + b, 0));
+    for (let i = 0; data.length < capacity; i++) data.push(i % 2 ? 0x11 : 0xec);
+    function multiply(x, y) {
+      let z = 0;
+      for (let i = 7; i >= 0; i--) {
+        z = (z << 1) ^ ((z >>> 7) * 0x11d);
+        z ^= ((y >>> i) & 1) * x;
+      }
+      return z;
     }
-    return h >>> 0; // unsigned
-  }
-
-  /* ── LCG PRNG seeded by hash ─────────────────────────────────────────── */
-  function _makeLcg(seed) {
-    let s = seed >>> 0;
-    return function () {
-      // Park-Miller LCG
-      s = Math.imul(1664525, s) + 1013904223;
-      s >>>= 0;
-      return s / 0xFFFFFFFF;
-    };
-  }
-
-  /* ── Build deterministic 21×21 bit matrix ────────────────────────────── */
-  function _buildMatrix(payload, size) {
-    size = size || 21;
-    const seed = _hashStr(payload);
-    const rand = _makeLcg(seed);
-    const matrix = [];
-
-    for (let r = 0; r < size; r++) {
-      matrix[r] = [];
-      for (let c = 0; c < size; c++) {
-        matrix[r][c] = rand() > 0.5 ? 1 : 0;
+    const degree = eccLengths[version - 1];
+    let generator = [1], root = 1;
+    for (let i = 0; i < degree; i++) {
+      const next = Array(generator.length + 1).fill(0);
+      generator.forEach((v, j) => { next[j] ^= v; next[j + 1] ^= multiply(v, root); });
+      generator = next;
+      root = multiply(root, 2);
+    }
+    const remainder = Array(degree).fill(0);
+    data.forEach(b => {
+      const factor = b ^ remainder.shift();
+      remainder.push(0);
+      for (let i = 0; i < degree; i++) remainder[i] ^= multiply(generator[i + 1], factor);
+    });
+    const words = data.concat(remainder);
+    const size = 17 + version * 4;
+    const matrix = Array.from({ length: size }, () => Array(size).fill(null));
+    const put = (x, y, v) => { if (x >= 0 && y >= 0 && x < size && y < size) matrix[y][x] = v ? 1 : 0; };
+    for (let i = 0; i < size; i++) { put(6, i, i % 2 === 0); put(i, 6, i % 2 === 0); }
+    function finder(cx, cy) {
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const d = Math.max(Math.abs(dx), Math.abs(dy));
+        put(cx + dx, cy + dy, d !== 2 && d !== 4);
       }
     }
-
-    // Finder patterns — solid 7×7 outer, hollow 5×5, solid 3×3 core
-    // Top-left corner
-    _drawFinder(matrix, 0, 0, size);
-    // Top-right corner
-    _drawFinder(matrix, 0, size - 7, size);
-    // Bottom-left corner
-    _drawFinder(matrix, size - 7, 0, size);
-
-    // Timing strips (alternating dark/light) between finder patterns
-    for (let i = 8; i < size - 8; i++) {
-      matrix[6][i] = i % 2 === 0 ? 1 : 0; // horizontal timing
-      matrix[i][6] = i % 2 === 0 ? 1 : 0; // vertical timing
+    finder(3, 3); finder(size - 4, 3); finder(3, size - 4);
+    if (version > 1) {
+      const c = size - 7;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
+        put(c + dx, c + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
     }
-
-    // Format module (single dark cell) at position used in real QR codes
-    matrix[8][8] = 1;
-
-    return matrix;
-  }
-
-  /* ── Draw a 7×7 finder pattern at (row, col) ─────────────────────────── */
-  function _drawFinder(matrix, row, col, size) {
-    for (let dr = 0; dr < 7; dr++) {
-      for (let dc = 0; dc < 7; dc++) {
-        const r = row + dr;
-        const c = col + dc;
-        if (r < 0 || r >= size || c < 0 || c >= size) continue;
-        // Outer 7×7 border ring → dark
-        if (dr === 0 || dr === 6 || dc === 0 || dc === 6) {
-          matrix[r][c] = 1;
-        // Inner 1-cell white separator ring
-        } else if (dr === 1 || dr === 5 || dc === 1 || dc === 5) {
-          matrix[r][c] = 0;
-        // 3×3 core → dark
-        } else {
-          matrix[r][c] = 1;
+    // Format bits for L / mask 0, including the fixed dark module.
+    const format = 0x77c4;
+    const bit = i => (format >>> i) & 1;
+    for (let i = 0; i <= 5; i++) put(8, i, bit(i));
+    put(8, 7, bit(6)); put(8, 8, bit(7)); put(7, 8, bit(8));
+    for (let i = 9; i < 15; i++) put(14 - i, 8, bit(i));
+    for (let i = 0; i < 8; i++) put(size - 1 - i, 8, bit(i));
+    for (let i = 8; i < 15; i++) put(8, size - 15 + i, bit(i));
+    put(8, size - 8, 1);
+    let pos = 0, upward = true;
+    for (let right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (let v = 0; v < size; v++) {
+        const y = upward ? size - 1 - v : v;
+        for (let j = 0; j < 2; j++) {
+          const x = right - j;
+          if (matrix[y][x] !== null) continue;
+          const value = pos < words.length * 8 ? (words[pos >>> 3] >>> (7 - (pos & 7))) & 1 : 0;
+          matrix[y][x] = value ^ ((x + y) % 2 === 0 ? 1 : 0);
+          pos++;
         }
       }
+      upward = !upward;
     }
-    // Quiet-zone separator row/column outside each finder (1 cell wide, white)
-    // Right side of top-left and bottom-left
-    if (col === 0) {
-      for (let dr = 0; dr <= 7 && row + dr < size; dr++) {
-        matrix[row + dr][7] = 0;
-      }
-      matrix[row + 7] && (matrix[row + 7][6] = 0);
-    }
-    // Left side of top-right
-    if (col === size - 7) {
-      for (let dr = 0; dr <= 7 && row + dr < size; dr++) {
-        if (col - 1 >= 0) matrix[row + dr][col - 1] = 0;
-      }
-    }
+    return matrix;
   }
 
   /* ── Build SVG QR-like pattern (display or print) ────────────────────── */
@@ -122,8 +117,10 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
     size      = size      || 21;
     displayPx = displayPx || 200;
 
-    const matrix    = _buildMatrix(payload, size);
-    const quiet     = 2;
+    const matrix    = _buildMatrix(payload);
+    if (!matrix) return '<span>Payload exceeds QR capacity</span>';
+    size = matrix.length;
+    const quiet     = 4;
     const totalCells = size + quiet * 2;
     const cellPx    = displayPx / totalCells;
     const totalPx   = displayPx;
@@ -174,10 +171,10 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
     return `
       <div class="card csp-style-c61b909033" id="qr-card-${t.id}"
 
-           data-tag="${(t.tagNumber || '').toLowerCase()}"
-           data-serial="${(t.serialNumber || '').toLowerCase()}"
-           data-sub="${sub.toLowerCase()}"
-           data-proj="${(proj ? proj.projectCode : '').toLowerCase()}"
+           data-tag="${esc((t.tagNumber || '').toLowerCase())}"
+           data-serial="${esc((t.serialNumber || '').toLowerCase())}"
+           data-sub="${esc((sub || '').toLowerCase())}"
+           data-proj="${esc((proj?.projectCode || '').toLowerCase())}"
            data-status="${t.status || ''}">
 
         <!-- QR pattern -->
@@ -187,9 +184,9 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
 
         <!-- Asset info -->
         <div>
-          <div class="csp-style-a39ed2e3e0">${t.tagNumber}</div>
+          <div class="csp-style-a39ed2e3e0">${esc(t.tagNumber)}</div>
           <div
-               class="font-mono csp-style-569b12466a">${t.serialNumber}</div>
+               class="font-mono csp-style-569b12466a">${esc(t.serialNumber)}</div>
         </div>
 
         <div class="csp-style-5e5bfe9a44">
@@ -199,12 +196,12 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
         </div>
 
         <div class="csp-style-728711384f">
-          <span class="csp-style-be39d6e21a">Substation:</span> ${sub}
-          ${proj ? `<span class="csp-style-13a6b082c3">· ${proj.projectCode}</span>` : ''}
+          <span class="csp-style-be39d6e21a">Substation:</span> ${esc(sub)}
+          ${proj ? `<span class="csp-style-13a6b082c3">· ${esc(proj.projectCode)}</span>` : ''}
         </div>
 
         <div class="csp-style-4b88b12b3c">
-          ${payload}
+          ${esc(payload)}
         </div>
 
         <!-- Actions -->
@@ -278,7 +275,7 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
         <div class="page-header">
           <div>
             <h2 class="page-title">QR Asset Manager</h2>
-            <p class="page-sub">Generate and print asset labels for transformers (the pattern is a visual identifier, not a scannable QR code; use the printed payload text for lookup)</p>
+            <p class="page-sub">Generate and print asset labels for transformers (labels encode the printed payload as a scannable QR code)</p>
           </div>
         </div>
         <div class="empty-state">
@@ -372,12 +369,12 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
       <div class="label">
         <div class="label-qr">${qrSvg}</div>
         <div class="label-body">
-          <div class="label-tag">${t.tagNumber}</div>
-          <div class="label-row"><span class="label-key">Serial:</span> ${t.serialNumber}</div>
+          <div class="label-tag">${esc(t.tagNumber)}</div>
+          <div class="label-row"><span class="label-key">Serial:</span> ${esc(t.serialNumber)}</div>
           <div class="label-row"><span class="label-key">MVA:</span> ${t.mvaRating} | ${t.kvPrimary || '—'}/${t.kvSecondary || '—'} kV</div>
-          <div class="label-row"><span class="label-key">Sub:</span> ${sub}</div>
-          ${proj ? `<div class="label-row"><span class="label-key">Proj:</span> ${proj.projectCode}</div>` : ''}
-          <div class="label-payload">${payload}</div>
+          <div class="label-row"><span class="label-key">Sub:</span> ${esc(sub)}</div>
+          ${proj ? `<div class="label-row"><span class="label-key">Proj:</span> ${esc(proj.projectCode)}</div>` : ''}
+          <div class="label-payload">${esc(payload)}</div>
           <div class="label-brand">&#9608;&#9608;&#9608; TRANSFORMER FSP &#9608;&#9608;&#9608;</div>
         </div>
       </div>`;
@@ -446,6 +443,7 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
     const t = Transformers.find(transformerId);
     if (!t) { toast('Transformer not found', 'danger'); return; }
 
+    if (!_buildMatrix(resolvePayload(t))) { toast('Payload exceeds QR capacity', 'danger'); return; }
     const win = window.open('', '_blank', 'width=540,height=420');
     if (!win) { toast('Popup blocked — please allow popups for this site', 'danger'); return; }
 
@@ -460,6 +458,7 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
     const transformers = Transformers.all();
     if (transformers.length === 0) { toast('No transformers to print', 'danger'); return; }
 
+    if (transformers.some(t => !_buildMatrix(resolvePayload(t)))) { toast('A payload exceeds QR capacity', 'danger'); return; }
     const labelsHtml = transformers.map(t => _buildLabelBlock(t)).join('');
 
     const win = window.open('', '_blank', 'width=900,height=700');
@@ -494,6 +493,7 @@ const ViewQRManager = globalThis.ViewQRManager = (() => {
   return {
     render,
     buildQrSvg,
+    buildQrMatrix: _buildMatrix,
     printLabel,
     copyPayload,
     filterByStatus,

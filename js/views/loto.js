@@ -178,6 +178,12 @@ const ViewLOTO = globalThis.ViewLOTO = (() => {
     const notes      = document.getElementById('loto-notes')?.value?.trim();
     const u          = Auth.currentUser();
 
+    if (!Auth.canDo('manageLOTO')) { toast('Permission denied', 'danger'); return; }
+    const permit = PermitsToWork.find(permitId);
+    if (!permit || !['ISSUED','ACTIVE'].includes(permit.status)) { toast('Select an issued or active permit', 'danger'); return; }
+    if (DB.filter('lotoRecords', r => r.permitId === permitId && !r.removedAt && r.equipmentTag === tag).length) {
+      toast('An active tag already exists for this permit and equipment', 'danger'); return;
+    }
     if (!permitId || !tag || !type) { toast('Fill all required fields', 'error'); return; }
 
     DB.insert('lotoRecords', {
@@ -210,6 +216,9 @@ const ViewLOTO = globalThis.ViewLOTO = (() => {
   }
 
   function doRemove(recordId) {
+    if (!Auth.canDo('manageLOTO')) { toast('Permission denied', 'danger'); return; }
+    const record = DB.find('lotoRecords', recordId);
+    if (!record || record.removedAt) return;
     const u = Auth.currentUser();
     DB.update('lotoRecords', recordId, { removedById: u.id, removedAt: new Date().toISOString() });
     DB.audit(u.id, 'LOTORecord', recordId, 'UPDATE', { removedAt: null }, { removedAt: new Date().toISOString() });

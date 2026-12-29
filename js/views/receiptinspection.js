@@ -21,6 +21,28 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
   ];
 
   const DEW_POINT_LIMIT_C = -55;
+  const ACCESSORY_CHECKS = [
+    ['tankPaint','Tank paint'], ['pressureGauge','Pressure gauge'],
+    ['oilLevelIndicator','Oil level indicator'], ['valves','Valves'],
+    ['conservator','Conservator'], ['radiators','Radiators'], ['bushings','Bushings'],
+    ['gaskets','Gaskets'], ['earthingPads','Earthing pads'],
+    ['liftingLugs','Lifting lugs'], ['nameplate','Nameplate'], ['leakage','Leakage']
+  ];
+
+  function overallCondition(data) {
+    const checks = Object.values(data.accessoryChecks || {});
+    const other = [data.coolerPipelineStatus, data.radiatorsStatus, data.headersStatus,
+      data.conservatorMainStatus, data.conservatorOltcStatus, data.otherPipelinesStatus,
+      data.accessoriesReceivedStatus, data.bushingPackingStatus, data.controlCubiclesStatus,
+      data.instrumentsValvesStatus, data.smallPipelinesStatus, data.pressureTestStatus];
+    if ([...checks, ...other].some(v => ['FAIL','DAMAGED','SHORTAGE','NOT_OK'].includes(v))) return 'FAIL';
+    if ([...checks, ...other].includes('ATTENTION') ||
+        (data.relativeHumidity != null && data.relativeHumidity > 80) ||
+        (data.dewPointC != null && data.ambientTempC != null && data.dewPointC > data.ambientTempC)) return 'ATTENTION';
+    if (!ACCESSORY_CHECKS.every(([key]) => checks.length && ['OK','NA'].includes(data.accessoryChecks[key])) ||
+        other.includes('PENDING')) return 'PENDING';
+    return 'OK';
+  }
 
   const STATUS_MAP = {
     OK: 'badge-success', ATTENTION: 'badge-warning', FAIL: 'badge-danger', PENDING: 'badge-default',
@@ -331,10 +353,12 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
     }
     const transformers = Transformers.all();
     Modal.open('New Receipt Inspection', formHtml(null, presetTransformerId, transformers), 'xl');
-    document.getElementById('ri-form').addEventListener('submit', e => {
+    document.getElementById('ri-form').addEventListener('submit', async e => {
       e.preventDefault();
       const data = collectForm();
       if (!data.transformerId) { toast('Select a transformer', 'error'); return; }
+      if (!validInspection(data)) return;
+      if (!await readEvidence(data)) return;
       RI.create({ ...data }, Auth.currentUser().id);
       Modal.close();
       toast('Inspection record saved ✓', 'success');
@@ -348,9 +372,15 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
     if (!r) return;
     const transformers = Transformers.all();
     Modal.open('Edit Receipt Inspection', formHtml(r, r.transformerId, transformers), 'xl');
-    document.getElementById('ri-form').addEventListener('submit', e => {
+    document.getElementById('ri-form').addEventListener('submit', async e => {
       e.preventDefault();
       const data = collectForm();
+      if (r.receiptEvidence) {
+        data.receiptEvidence = r.receiptEvidence;
+        data.receiptEvidenceName = r.receiptEvidenceName;
+      }
+      if (!data.transformerId || !validInspection(data)) return;
+      if (!await readEvidence(data)) return;
       RI.update(id, data, Auth.currentUser().id);
       Modal.close();
       toast('Record updated ✓', 'success');
@@ -386,12 +416,7 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
         </div>
         <div class="form-group">
           <label for="receiptinspection-overallStatus-4">Overall Status</label>
-          <select name="overallStatus" id="receiptinspection-overallStatus-4">
-            <option value="OK" ${(v.overallStatus||'OK')==='OK'?'selected':''}>OK</option>
-            <option value="ATTENTION" ${v.overallStatus==='ATTENTION'?'selected':''}>Attention Required</option>
-            <option value="FAIL" ${v.overallStatus==='FAIL'?'selected':''}>Fail / Action Needed</option>
-            <option value="PENDING" ${v.overallStatus==='PENDING'?'selected':''}>Pending</option>
-          </select>
+          <input readonly value="${esc(v.overallStatus || 'PENDING')}" aria-label="Overall status, calculated on save">
         </div>
       </div>
       <div class="form-row">
@@ -406,7 +431,7 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
         </div>
         <div class="form-group">
           <label for="receiptinspection-photoRef-6">Photo Record Reference</label>
-          <input name="photoRef" value="${v.photoRef||''}" placeholder="Photo IDs / Photo Log reference (manual readings)" id="receiptinspection-photoRef-6">
+          <input name="photoRef" value="${esc(v?.photoRef || '')}" placeholder="Photo IDs / Photo Log reference (manual readings)" id="receiptinspection-photoRef-6">
         </div>
       </div>
       <div class="info-banner csp-style-077bdc2537">
@@ -438,21 +463,21 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
       <div class="form-row">
         <div class="form-group">
           <label for="receiptinspection-cftIrValues-11">CFT-IR Values at 1.5 kV</label>
-          <input name="cftIrValues" value="${v.cftIrValues||''}" placeholder="e.g. 250 GΩ — record actual reading" id="receiptinspection-cftIrValues-11">
+          <input name="cftIrValues" value="${esc(v?.cftIrValues || '')}" placeholder="e.g. 250 GΩ — record actual reading" id="receiptinspection-cftIrValues-11">
         </div>
         <div class="form-group">
           <label for="receiptinspection-measuredByName-12">Measurement Performed By (Name)</label>
-          <input name="measuredByName" value="${v.measuredByName||''}" placeholder="Inspector name" id="receiptinspection-measuredByName-12">
+          <input name="measuredByName" value="${esc(v?.measuredByName || '')}" placeholder="Inspector name" id="receiptinspection-measuredByName-12">
         </div>
       </div>
       <div class="form-row csp-style-cb7c5c70a2">
         <div class="form-group">
           <label for="receiptinspection-dewPointMeterMake-13">Dew Point Meter Make</label>
-          <input name="dewPointMeterMake" value="${v.dewPointMeterMake||''}" placeholder="e.g. Vaisala" id="receiptinspection-dewPointMeterMake-13">
+          <input name="dewPointMeterMake" value="${esc(v?.dewPointMeterMake || '')}" placeholder="e.g. Vaisala" id="receiptinspection-dewPointMeterMake-13">
         </div>
         <div class="form-group">
           <label for="receiptinspection-dewPointMeterModel-14">Dew Point Meter Model</label>
-          <input name="dewPointMeterModel" value="${v.dewPointMeterModel||''}" placeholder="Model no." id="receiptinspection-dewPointMeterModel-14">
+          <input name="dewPointMeterModel" value="${esc(v?.dewPointMeterModel || '')}" placeholder="Model no." id="receiptinspection-dewPointMeterModel-14">
         </div>
         <div class="form-group">
           <label for="receiptinspection-dewPointMeterCalibDate-15">Calibration Date</label>
@@ -484,11 +509,11 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
         </div>
         <div class="form-group">
           <label for="receiptinspection-impactRecorderMake-20">Make & Model</label>
-          <input name="impactRecorderMake" value="${v.impactRecorderMake||''}" placeholder="Make and model" id="receiptinspection-impactRecorderMake-20">
+          <input name="impactRecorderMake" value="${esc(v?.impactRecorderMake || '')}" placeholder="Make and model" id="receiptinspection-impactRecorderMake-20">
         </div>
         <div class="form-group">
           <label for="receiptinspection-impactRecorderSerial-21">Serial No.(s)</label>
-          <input name="impactRecorderSerial" value="${v.impactRecorderSerial||''}" placeholder="Comma-separated if multiple" id="receiptinspection-impactRecorderSerial-21">
+          <input name="impactRecorderSerial" value="${esc(v?.impactRecorderSerial || '')}" placeholder="Comma-separated if multiple" id="receiptinspection-impactRecorderSerial-21">
         </div>
       </div>
       <div class="form-row">
@@ -540,11 +565,11 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
       <div class="form-row csp-style-cb7c5c70a2">
         <div class="form-group">
           <label for="receiptinspection-irTesterMake-30">IR Tester Make</label>
-          <input name="irTesterMake" value="${v.irTesterMake||''}" placeholder="e.g. Megger, Fluke" id="receiptinspection-irTesterMake-30">
+          <input name="irTesterMake" value="${esc(v?.irTesterMake || '')}" placeholder="e.g. Megger, Fluke" id="receiptinspection-irTesterMake-30">
         </div>
         <div class="form-group">
           <label for="receiptinspection-irTesterModel-31">IR Tester Model</label>
-          <input name="irTesterModel" value="${v.irTesterModel||''}" placeholder="Model no." id="receiptinspection-irTesterModel-31">
+          <input name="irTesterModel" value="${esc(v?.irTesterModel || '')}" placeholder="Model no." id="receiptinspection-irTesterModel-31">
         </div>
         <div class="form-group">
           <label for="receiptinspection-irTesterCalibDate-32">IR Tester Calibration Date</label>
@@ -682,6 +707,49 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
       </div>
 
       <div class="form-section-title">Notes & Observations</div>
+      <div class="form-section-title">Receipt test readings</div>
+      <div class="form-group"><label for="ri-evidence">Receipt photo or report</label>
+        <input id="ri-evidence" name="receiptEvidence" type="file" accept=".jpg,.jpeg,.png,.pdf,.xlsx">
+        ${v.receiptEvidenceName ? `<small>Current file ${esc(v.receiptEvidenceName)}</small>` : ''}</div>
+      <div class="form-row">
+        ${[['cftMake','CFT make'],['cftModel','CFT model']].map(([key,label]) => `
+          <div class="form-group"><label for="ri-${key}">${label}</label>
+          <input id="ri-${key}" name="${key}" value="${esc(v[key] || '')}"></div>`).join('')}
+        <div class="form-group"><label for="ri-cftCalibrationDue">CFT calibration due</label>
+          <input id="ri-cftCalibrationDue" name="cftCalibrationDue" type="date" value="${(v.cftCalibrationDue || '').slice(0,10)}"></div>
+        <div class="form-group"><label for="ri-irCalibrationDue">IR tester calibration due</label>
+          <input id="ri-irCalibrationDue" name="irCalibrationDue" type="date" value="${(v.irCalibrationDue || '').slice(0,10)}"></div>
+      </div>
+      <div class="form-row">
+        ${[['cftReading','CFT reading'],['dissolvedGasPpm','Dissolved gas (ppm)'],
+          ['irTestVoltageV','IR test voltage (V)'],['irHvLvEarth','IR HV–LV+Earth (MΩ)'],
+          ['irLvHvEarth','IR LV–HV+Earth (MΩ)'],['irHvEarth','IR HV–Earth (MΩ)'],
+          ['irLvEarth','IR LV–Earth (MΩ)'],['irCoreEarth','IR Core–Earth (MΩ)'],
+          ['irFrameEarth','IR Frame–Earth (MΩ)']].map(([key,label]) => `
+          <div class="form-group"><label for="ri-${key}">${label}</label>
+          <input id="ri-${key}" name="${key}" type="number" min="0" step="any" value="${v[key] ?? ''}"></div>`).join('')}
+        <div class="form-group"><label for="ri-irTestDatetime">IR test date and time</label>
+          <input id="ri-irTestDatetime" name="irTestDatetime" type="datetime-local" value="${v.irTestDatetime ? new Date(new Date(v.irTestDatetime).getTime() - new Date(v.irTestDatetime).getTimezoneOffset()*60000).toISOString().slice(0,16) : ''}"></div>
+        <div class="form-group"><label for="ri-tankFillStatus">Tank fill status</label>
+          <select id="ri-tankFillStatus" name="tankFillStatus">
+            <option value="">— Select —</option>
+            ${['DRY_AIR','NITROGEN','OIL','EMPTY'].map(x => `<option value="${x}" ${v.tankFillStatus===x?'selected':''}>${x}</option>`).join('')}
+          </select></div>
+      </div>
+      <div class="form-section-title">Accessory checks</div>
+      <div class="form-row">
+        ${ACCESSORY_CHECKS.map(([key,label]) => `
+          <div class="form-group"><label for="ri-check-${key}">${label}</label>
+          <select id="ri-check-${key}" name="check-${key}">
+            <option value="">— Not checked —</option>
+            ${['OK','ATTENTION','FAIL','NA'].map(x => `<option value="${x}" ${v.accessoryChecks?.[key]===x?'selected':''}>${x}</option>`).join('')}
+          </select></div>`).join('')}
+      </div>
+      <div class="form-group"><label for="ri-photographsTaken">Photographs taken</label>
+        <select id="ri-photographsTaken" name="photographsTaken">
+          <option value="">— Select —</option>
+          ${['YES','NO'].map(x => `<option value="${x}" ${v.photographsTaken===x?'selected':''}>${x}</option>`).join('')}
+        </select></div>
       <div class="form-group">
         <label for="receiptinspection-notes-45">Notes</label>
         <textarea name="notes" rows="3" placeholder="Physical damage, deviations, actions taken, photographs submitted to OEM…" id="receiptinspection-notes-45">${esc(v.notes||'')}</textarea>
@@ -706,11 +774,10 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
     const fd = new FormData(f);
     const pf = k => { const s = fd.get(k); if (s === null || s === '') return null; const n = parseFloat(s); return Number.isFinite(n) ? n : null; };
     const pi = k => { const s = fd.get(k); if (s === null || s === '') return null; const n = parseInt(s, 10); return Number.isFinite(n) ? n : null; };
-    return {
+    const data = {
       transformerId:          fd.get('transformerId'),
       inspectionType:         fd.get('inspectionType'),
       inspectionDate:         fd.get('inspectionDate') ? new Date(fd.get('inspectionDate')).toISOString() : null,
-      overallStatus:          fd.get('overallStatus') || 'OK',
       dryAirPressureBar:      pf('dryAirPressureBar'),
       dewPointC:              pf('dewPointC'),
       ambientTempC:           pf('ambientTempC'),
@@ -756,6 +823,49 @@ const ViewReceiptInspection = globalThis.ViewReceiptInspection = (() => {
       inspectedById:          fd.get('inspectedById') || null,
       notes:                  fd.get('notes') || null,
     };
+    for (const key of ['cftReading','dissolvedGasPpm','irTestVoltageV','irHvLvEarth',
+      'irLvHvEarth','irHvEarth','irLvEarth','irCoreEarth','irFrameEarth']) data[key] = pf(key);
+    data.irTestDatetime = fd.get('irTestDatetime') ? new Date(fd.get('irTestDatetime')).toISOString() : null;
+    data.tankFillStatus = fd.get('tankFillStatus') || null;
+    for (const key of ['cftMake','cftModel','cftCalibrationDue','irCalibrationDue']) data[key] = fd.get(key) || null;
+    data.photographsTaken = fd.get('photographsTaken') || null;
+    data.accessoryChecks = Object.fromEntries(ACCESSORY_CHECKS.map(([key]) => [key, fd.get('check-' + key) || '']));
+    data.overallStatus = overallCondition(data);
+    return data;
+  }
+
+  function validInspection(data) {
+    if (data.dewPointC != null && data.ambientTempC != null && data.dewPointC > data.ambientTempC) {
+      toast('Dew point cannot exceed ambient temperature', 'error'); return false;
+    }
+    if (data.photographsTaken === 'YES' && !data.photoRef?.trim() &&
+        !document.getElementById('ri-evidence')?.files?.length && !data.receiptEvidence) {
+      toast('Provide a photo reference for photographs taken', 'error'); return false;
+    }
+    if (data.irTestDatetime && new Date(data.irTestDatetime).getTime() > Date.now() + 3600000) {
+      toast('IR test date and time cannot be in the future', 'error'); return false;
+    }
+    if (data.irCalibrationDue && data.irTestDatetime &&
+        data.irCalibrationDue < data.irTestDatetime.slice(0,10)) {
+      toast('IR tester calibration expired before the test', 'error'); return false;
+    }
+    return true;
+  }
+
+  async function readEvidence(data) {
+    const file = document.getElementById('ri-evidence')?.files?.[0];
+    if (!file) return true;
+    if (!['image/jpeg','image/png','application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'].includes(file.type)) {
+      toast('Select a PDF, JPEG, PNG or XLSX file', 'error'); return false;
+    }
+    try {
+      const attachment = await Attachments.read(file);
+      data.receiptEvidence = attachment.dataUrl;
+      data.receiptEvidenceName = attachment.name;
+      return true;
+    } catch (error) {
+      toast(error.message || 'Unable to read evidence', 'error'); return false;
+    }
   }
 
   /* ── Delete ───────────────────────────────────────────────────────── */

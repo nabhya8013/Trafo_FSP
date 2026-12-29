@@ -67,10 +67,10 @@ const Notifications = globalThis.Notifications = (() => {
      so "Clear All" never stayed cleared: everything regenerated on the next
      visit. Remembering the condition keys makes clearing stick, while a
      genuinely new failure/overdue/defect still notifies. */
-  const SEEN_KEY = 'tfsp_notif_seen';
+  function seenKey() { return 'tfsp_notif_seen_' + (Auth.currentUser()?.id || 'anonymous'); }
   function _seen() {
     let raw = null;
-    try { raw = localStorage.getItem(SEEN_KEY); } catch (e) {}
+    try { raw = localStorage.getItem(seenKey()); } catch (e) {}
     if (raw === null) {
       // First run after this change: treat every existing notification as
       // already seen, otherwise upgrading would duplicate all of them.
@@ -81,7 +81,6 @@ const Notifications = globalThis.Notifications = (() => {
   }
   function seedFromState() {
     const seen = _seen();
-    const before = seen.size;
     const once = (type, msg, entityId, entityType, link) => {
       const key = type + ':' + entityId;
       if (seen.has(key)) return;
@@ -89,8 +88,13 @@ const Notifications = globalThis.Notifications = (() => {
       add(type, msg, entityId, entityType, link);
     };
 
+    const user = Auth.currentUser();
+    const restricted = user?.role === 'CUSTOMER_REP';
+    const tid = restricted ? user.assignedTransformerId : null;
+    const woIds = new Set(WorkOrders.all().filter(w => !restricted || (tid && w.transformerId === tid)).map(w => w.id));
+    const byWO = r => !restricted || woIds.has(r.workOrderId);
     // Failed / blocked commissioning steps
-    const steps = CommissioningSteps.all();
+    const steps = CommissioningSteps.all().filter(byWO);
     steps.filter(s => s.status === 'FAILED').forEach(s => {
       const wo = WorkOrders.find(s.workOrderId);
       once('STEP_FAILED', `Step "${s.title}" failed in ${wo?.workOrderCode ?? ''}`, s.id, 'CommissioningStep', `/workorders/${s.workOrderId}`);
@@ -101,18 +105,18 @@ const Notifications = globalThis.Notifications = (() => {
     });
 
     // Issued PTWs
-    PermitsToWork.all().filter(p => p.status === 'ISSUED').forEach(p => {
+    PermitsToWork.all().filter(p => byWO(p) && p.status === 'ISSUED').forEach(p => {
       once('PTW_ISSUED', `PTW "${p.permitNumber}" has been issued`, p.id, 'PermitToWork', `/ptw/${p.workOrderId}`);
     });
 
     // Pending signatures
-    DB.all('signatures').filter(s => s.status === 'PENDING').forEach(s => {
+    DB.all('signatures').filter(s => byWO(s) && s.status === 'PENDING').forEach(s => {
       const wo = WorkOrders.find(s.workOrderId);
       once('SIGNATURE_REQ', `Signature required for ${wo?.workOrderCode ?? 'work order'}`, s.id, 'Signature', `/signatures/${s.workOrderId}`);
     });
 
     // DGA alarms
-    DGAReadings.all().forEach(r => {
+    DGAReadings.all().filter(r => !restricted || (tid && r.transformerId === tid)).forEach(r => {
       if ((r.tdcg || 0) > 1000) {
         const t = Transformers.find(r.transformerId);
         once('DGA_ALARM', `High TDCG (${r.tdcg} ppm) on ${t?.tagNumber ?? 'transformer'}`, r.id, 'DGAReading', `/dga/${r.transformerId}`);
@@ -120,18 +124,27 @@ const Notifications = globalThis.Notifications = (() => {
     });
 
     // Overdue work orders
-    WorkOrders.all().filter(w => w.dueDate && new Date(w.dueDate) < new Date() && !['COMPLETED','APPROVED','CLOSED'].includes(w.status)).forEach(w => {
+    WorkOrders.all().filter(w => woIds.has(w.id) && w.dueDate && new Date(w.dueDate) < new Date() && !['COMPLETED','APPROVED','CLOSED'].includes(w.status)).forEach(w => {
       once('OVERDUE', `Work Order "${w.workOrderCode}" is past its due date`, w.id, 'WorkOrder', `/workorders/${w.id}`);
     });
 
     // Critical open defects
-    DB.all('defects').filter(d => d.severity === 'CRITICAL' && d.status === 'OPEN').forEach(d => {
+    DB.all('defects').filter(d => byWO(d) && d.severity === 'CRITICAL' && d.status === 'OPEN').forEach(d => {
       once('DEFECT_CRITICAL', `Critical defect "${d.title}" (${d.defectCode}) is open`, d.id, 'Defect', `/defects/${d.workOrderId}`);
     });
 
-    if (seen.size !== before) {
-      try { localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-500))); } catch (e) {}
-    }
+    DB.all('materialCatalog').filter(r => !restricted && Number(r.minStockQty) > 0 &&
+      Number(r.currentStockQty || 0) <= Number(r.minStockQty)).forEach(r => {
+      once('MATERIAL_LOW', `Low stock: ${r.materialCode || r.name || 'material'}`, r.id, 'MaterialCatalog', '/materials');
+    });
+    const limit = new Date();
+    limit.setHours(0, 0, 0, 0);
+    limit.setDate(limit.getDate() + 30);
+    DB.all('instruments').filter(r => !restricted && r.status !== 'OUT_OF_SERVICE' && r.calibrationDueDate &&
+      Number.isFinite(Date.parse(r.calibrationDueDate)) && String(r.calibrationDueDate).slice(0, 10) <= limit.toISOString().slice(0, 10)).forEach(r => {
+      once('CALIBRATION_DUE', `Calibration due: ${r.instrumentCode || r.name || 'instrument'}`, r.id, 'Instrument', '/calibration');
+    });
+    try { localStorage.setItem(seenKey(), JSON.stringify([...seen].slice(-500))); } catch (e) {}
     updateBadge();
   }
 
@@ -154,6 +167,9 @@ const Notifications = globalThis.Notifications = (() => {
     drawPage('ALL');
   }
 
+  function safeLink(link) {
+    return typeof link === 'string' && /^\/[a-z0-9-]+(?:\/[a-z0-9_-]+)*$/i.test(link) ? link : '';
+  }
   function drawPage(filterCat) {
     filterCat = filterCat || 'ALL';
     let notifs = all();
@@ -167,7 +183,7 @@ const Notifications = globalThis.Notifications = (() => {
       : notifs.map(n => {
           const meta = TYPES[n.type] || TYPES.INFO;
           const cat  = CAT_MAP[n.type] || 'SYSTEM';
-          return `<div class="notif-item ${isNew(n) ? 'notif-unread' : ''}" ${n.link ? `data-csp-onclick="${sealDelegatedAction`Router.navigate('${n.link}')`}"` : ''}>
+          return `<div class="notif-item ${isNew(n) ? 'notif-unread' : ''}" ${safeLink(n.link) ? `data-csp-onclick="${sealDelegatedAction`Router.navigate('${n.link}')`}"` : ''}>
             <div class="notif-icon" data-csp-style="color:${meta.color}">${meta.icon}</div>
             <div class="notif-body">
               <div class="csp-style-33b62270c1">
@@ -175,7 +191,7 @@ const Notifications = globalThis.Notifications = (() => {
                 <span class="csp-style-cbd6d037e1">${cat}</span>
                 ${isNew(n) ? '<span class="csp-style-a31d7ea3b6"></span>' : ''}
               </div>
-              <div class="notif-message">${n.message}</div>
+              <div class="notif-message">${esc(n.message)}</div>
               <div class="notif-time">${fmtDateTime(n.createdAt)}</div>
             </div>
             <button class="notif-close" data-csp-onclick="${sealDelegatedAction`event.stopPropagation(); Notifications.deleteNotif('${n.id}'); ViewNotifications.refresh('${filterCat}')`}">&times;</button>

@@ -96,6 +96,7 @@ jobs:
           python -m pytest -q
           test_policy.py test_record_schemas.py test_registry_contract.py test_record_permissions.py
           test_approval_integrity.py test_screen_workflows.py test_read_scope.py test_mfa_reauth.py test_attachments.py test_file_scanner.py
+          test_phase5_fields.py test_phase5_workflow_contracts.py
 
       - name: Compile Python sources
         working-directory: backend
@@ -167,6 +168,11 @@ jobs:
           node js/efficiencycalc.test.mjs
           node js/insulationaging.test.mjs
           python -m pytest backend/test_record_validation.py -q
+
+      - name: Verify Phase 5 workflow contracts
+        shell: bash
+        run: |
+          for file in phase5_*.test.mjs; do node "$file"; done
 
       - name: Scan tracked source for committed secrets
         shell: bash

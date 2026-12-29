@@ -17,7 +17,7 @@ CREATOR_ONLY = {
 }
 SHIFT_LOGS = {
     "vacuumLogs": {"processType": "VACUUM_FINAL", "vacuumLeakRate": 160, "status": "IN_PROGRESS"},
-    "preCommTests": {"testType": "IR", "testDate": "2026-01-05", "overallResult": "PENDING", "rawData": {}},
+    "preCommTests": {"testType": "IR_PI_WINDING", "testDate": "2026-01-05", "overallResult": "PENDING", "rawData": {}},
     "postCommLogs": {"logType": "TEMPERATURE_CHECK", "logDateTime": "2026-01-05T10:00", "status": "PENDING"},
     "postChargingChecks": {"checkType": "VOLTAGE", "checkDateTime": "2026-01-05T10:00", "overallStatus": "PENDING"},
 }

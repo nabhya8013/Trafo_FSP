@@ -622,6 +622,20 @@ const ViewErectionDeviceChecks = globalThis.ViewErectionDeviceChecks = (() => {
       ctChecks:                  _collectCtChecks(),
     };
 
+    const invalidRange = (start, end) => start && end && end < start;
+    if (invalidRange(data.erectionStartDate, data.erectionEndDate) || invalidRange(data.pressureTestStartDate, data.pressureTestEndDate)) {
+      toast('End dates must be on or after their start dates.', 'error'); return;
+    }
+    const nonnegative = [data.totalExposureHrs, data.pressureAppliedPsi, data.mboxLoopIrMOhm,
+      ...Object.values(data.deviceChecks).map(d => d.irValue), ...data.exposureLog.map(r => r.exposureHrs)];
+    if (nonnegative.some(v => v != null && (!Number.isFinite(v) || v < 0)) ||
+        [data.rh, ...data.atmosphericLog.map(r => r.rh)].some(v => v != null && (!Number.isFinite(v) || v < 0 || v > 100))) {
+      toast('Check exposure, pressure, IR and humidity values.', 'error'); return;
+    }
+    if (data.mboxLoopIrMOhm != null && data.mboxLoopIrResult === 'PASS' && data.mboxLoopIrMOhm < 100) {
+      toast('Loop IR below 100 MΩ cannot be marked Pass.', 'error'); return;
+    }
+    if (editId && Auth.refuseMove(EDC.find(editId), tx)) return;
     if (editId) {
       EDC.update(editId, data);
       toast('Device check updated', 'success');

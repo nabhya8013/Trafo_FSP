@@ -553,7 +553,7 @@ const ViewCostTracker = globalThis.ViewCostTracker = (() => {
     const currency = document.getElementById('ct-b-currency')?.value || 'INR';
 
     if (!category) { toast('Please select a category', 'error'); return; }
-    if (isNaN(amount) || amount < 0) { toast('Please enter a valid budgeted amount', 'error'); return; }
+    if (!Number.isFinite(amount) || amount < 0) { toast('Please enter a valid budgeted amount', 'error'); return; }
 
     const u = Auth.currentUser();
     const now = nowIso();
@@ -584,7 +584,7 @@ const ViewCostTracker = globalThis.ViewCostTracker = (() => {
     const budgets = budgetsForProject(projectId);
     const budgetOptions = `<option value="">— Not linked to budget line —</option>` +
       budgets.map(b =>
-        `<option value="${b.id}">${CATEGORY_ICONS[b.category] || ''} ${b.category.replace(/_/g,' ')} — ${b.description || formatINR(b.budgetedAmount)}</option>`
+        `<option value="${b.id}">${CATEGORY_ICONS[b.category] || ''} ${b.category.replace(/_/g,' ')} — ${esc(b.description || formatINR(b.budgetedAmount))}</option>`
       ).join('');
 
     const wos = DB.filter('workOrders', w => w.projectId === projectId);
@@ -655,7 +655,23 @@ const ViewCostTracker = globalThis.ViewCostTracker = (() => {
     if (!category) { toast('Please select a category', 'error'); return; }
     if (!date)     { toast('Please enter a transaction date', 'error'); return; }
     if (!desc)     { toast('Please enter a description', 'error'); return; }
-    if (isNaN(amount) || amount < 0) { toast('Please enter a valid amount', 'error'); return; }
+    if (!Number.isFinite(amount) || amount < 0) { toast('Please enter a valid amount', 'error'); return; }
+
+    const parsed = new Date(date + 'T00:00:00Z');
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    if (!Number.isFinite(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== date || date < '1950-01-01' || date > tomorrow) {
+      toast('Enter a valid actual transaction date', 'error'); return;
+    }
+    const budget = budgetId ? DB.find('costBudgets', budgetId) : null;
+    const wo = woId ? DB.find('workOrders', woId) : null;
+    if (budgetId && (!budget || budget.projectId !== projectId || budget.category !== category)) {
+      toast('Budget line must match the project and category', 'error'); return;
+    }
+    if (woId && (!wo || wo.projectId !== projectId)) { toast('Work order must belong to the project', 'error'); return; }
+    if (invoice && (!/^[A-Za-z0-9][A-Za-z0-9/_-]{1,49}$/.test(invoice) ||
+      DB.filter('costActuals', a => a.projectId === projectId && String(a.invoiceRef || '').toLowerCase() === invoice.toLowerCase()).length)) {
+      toast('Enter a valid, unique invoice number for this project', 'error'); return;
+    }
 
     const u = Auth.currentUser();
     const now = nowIso();

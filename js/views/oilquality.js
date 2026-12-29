@@ -44,6 +44,16 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
     const tan   = pf(f.tanMgkohG);
     const ift   = pf(f.iftMnM);
     const furan = pf(f.furanUgL);
+    if ([bdv, water, tan, ift, furan].every(v => v === null)) return 'PENDING';
+    if (typeof TransformerStandards !== 'undefined') {
+      const tx = DB.find('transformers', f.transformerId);
+      const assessment = TransformerStandards.assessOil({
+        bdvKv: bdv, waterPpm: water, acidity: tan, ddf90: pf(f.tanDelta90), iftMnM: ift
+      }, tx ? parseFloat(tx.kvPrimary) : null);
+      if (assessment.overall === 'POOR' || (furan !== null && furan > LIMITS.furan.action)) return 'ACTION REQUIRED';
+      if (assessment.overall === 'FAIR' || (furan !== null && furan > LIMITS.furan.monitor)) return 'MONITOR';
+      return assessment.overall || furan !== null ? 'SATISFACTORY' : 'PENDING';
+    }
 
     if (
       (bdv   !== null && bdv   < 40)  ||
@@ -379,6 +389,7 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
             <div class="spec-label">Received Date</div><div class="spec-value">${fmtDate(rec.receivedDate)}</div>
             <div class="spec-label">Lab Name</div><div class="spec-value">${rec.labName || '—'}</div>
             <div class="spec-label">Sample Method</div><div class="spec-value"><span class="chip">${rec.sampleMethod || '—'}</span></div>
+            <div class="spec-label">Sample Source</div><div class="spec-value">${esc(rec.sampleSource || '—')}</div>
           </div>
         </div>
       </div>
@@ -435,6 +446,8 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
                 ${paramRow('Density at 20°C', rec.densityKgM3, 'kg/m³', '≤ 895', '—', null)}
                 ${paramRow('Kinematic Viscosity at 40°C', rec.viscosity40C, 'mm²/s', '≤ 12', '≤ 12', null)}
                 ${paramRow('Kinematic Viscosity at −30°C', rec.viscosityM30C, 'mm²/s', '≤ 1800', '—', null)}
+                ${paramRow('Resistivity', rec.resistivity, 'GΩ·m', '—', '—', null)}
+                ${paramRow('Particle count', rec.particleCount, '', '—', '—', null)}
                 ${paramRow('Flash Point (PMCC)', rec.flashPointC, '°C', '≥ 135', '≥ 135', null)}
                 ${paramRow('Pour Point', rec.pourPointC, '°C', '≤ −30', '≤ −30', null)}
               </tbody>
@@ -461,6 +474,8 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
                 ${paramRow('BDV Average', rec.bdvAvgKv, 'kV', '≥ 70 kV', '≥ 50 kV (>72.5kV sys)', 'bdv')}
                 ${paramRow('Water Content (Karl Fischer)', rec.waterPpm, 'mg/kg', '≤ 30 new / ≤ 20 processed', '≤ 15 (>72.5kV)', 'water')}
                 ${paramRow('Tan Delta at 90°C', rec.tanDelta90, '', '≤ 0.001', '≤ 0.05 alarm / ≤ 0.10 action', null)}
+                ${paramRow('Dissolved gas', rec.dissolvedGasPpm, 'ppm', '—', '—', null)}
+                ${paramRow('Sludge', rec.sludgePct, '%', '—', '—', null)}
               </tbody>
             </table>
           </div>
@@ -495,8 +510,8 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
           <div class="card mt-3">
             <div class="card-header"><h3>Lab Observations & Recommendations</h3></div>
             <div class="card-body">
-              ${rec.labObservations ? `<div class="form-group"><div class="spec-label">Lab Observations</div><p class="csp-style-47336d8e93">${rec.labObservations}</p></div>` : ''}
-              ${rec.recommendedAction ? `<div class="form-group mt-2"><div class="spec-label">Recommended Action</div><p class="csp-style-47336d8e93">${rec.recommendedAction}</p></div>` : ''}
+              ${rec.labObservations ? `<div class="form-group"><div class="spec-label">Lab Observations</div><p class="csp-style-47336d8e93">${esc(rec.labObservations)}</p></div>` : ''}
+              ${rec.recommendedAction ? `<div class="form-group mt-2"><div class="spec-label">Recommended Action</div><p class="csp-style-47336d8e93">${esc(rec.recommendedAction)}</p></div>` : ''}
             </div>
           </div>` : ''}
       </div>
@@ -632,8 +647,9 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
      NEW REPORT MODAL
   ═══════════════════════════════════════════════════════════════════════ */
   function openNewReport(presetTfId) {
+    if (!Auth.canDo('manageOilOps')) { toast('Permission denied', 'error'); return; }
     const transformers = DB.all('transformers');
-    const workOrders   = DB.all('workOrders');
+    const workOrders   = presetTfId ? DB.filter('workOrders', w => w.transformerId === presetTfId) : [];
     const today        = new Date().toISOString().slice(0, 10);
     const newNo        = nextReportNo();
 
@@ -677,6 +693,13 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
             <label for="oilquality-sampleMethod-5">Sample Method</label>
             <select name="sampleMethod" id="oilquality-sampleMethod-5">
               ${SAMPLE_METHODS.map(m => `<option value="${m}">${m}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="oq-source">Sample Source</label>
+            <select name="sampleSource" id="oq-source">
+              <option value="">— Select —</option>
+              ${['MAIN_TANK','OLTC','CONSERVATOR','TANKER','DRUM','OTHER'].map(v => `<option value="${v}">${v.replace(/_/g,' ')}</option>`).join('')}
             </select>
           </div>
         </div>
@@ -768,6 +791,18 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
           </div>
         </div>
 
+        <div class="section-heading">Additional measurements</div>
+        <div class="form-row">
+          ${[['resistivity','Resistivity (GΩ·m)'],['sludgePct','Sludge (%)'],
+            ['particleCount','Particle count'],['dissolvedGasPpm','Dissolved gas (ppm)'],
+            ['measurementTempC','Measurement temperature (°C)']].map(([key,label]) => `
+            <div class="form-group"><label for="oq-${key}">${label}</label>
+            <input id="oq-${key}" name="${key}" type="number" step="any" ${key === 'measurementTempC' ? '' : 'min="0"'}></div>`).join('')}
+          <div class="form-group"><label for="oq-viscosityGrade">Viscosity grade</label>
+            <input id="oq-viscosityGrade" name="viscosityGrade"></div>
+          <div class="form-group"><label for="oq-bdvShots">BDV shots (kV, comma separated)</label>
+            <input id="oq-bdvShots" name="bdvShots"></div>
+        </div>
         <!-- Overall preview -->
         <div class="info-banner csp-style-2239d6d55d" id="oq-overall-preview">
           Overall result will be calculated automatically from key parameters.
@@ -818,6 +853,8 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
     if (!form) return;
     const fd = new FormData(form);
     const f = {
+      transformerId: fd.get('transformerId'),
+      tanDelta90: fd.get('tanDelta90'),
       bdvAvgKv:  fd.get('bdvAvgKv'),
       waterPpm:  fd.get('waterPpm'),
       tanMgkohG: fd.get('tanMgkohG'),
@@ -844,6 +881,7 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
   /* ── Submit new report ───────────────────────────────────────────────── */
   function submitReport(e) {
     e.preventDefault();
+    if (!Auth.canDo('manageOilOps') || !Auth.currentUser()) return;
     const fd  = new FormData(e.target);
     const get = k => fd.get(k) || null;
     const num = k => { const v = fd.get(k); return v && v !== '' ? parseFloat(v) : null; };
@@ -876,6 +914,40 @@ const ViewOilQuality = globalThis.ViewOilQuality = (() => {
       recommendedAction: get('recommendedAction'),
       createdBy:       Auth.currentUser().id,
     };
+    data.sampleSource = get('sampleSource');
+    data.viscosityGrade = get('viscosityGrade');
+    for (const key of ['resistivity','sludgePct','particleCount','dissolvedGasPpm','measurementTempC']) data[key] = num(key);
+    if (!data.transformerId || !DB.find('transformers', data.transformerId) ||
+        (data.workOrderId && DB.find('workOrders', data.workOrderId)?.transformerId !== data.transformerId)) {
+      toast('Select a transformer and a matching work order', 'error'); return;
+    }
+    if (data.receivedDate && data.receivedDate < data.sampleDate) {
+      toast('Report received date must be on or after sample date', 'error'); return;
+    }
+    if (data.sampleDate > new Date().toISOString().slice(0,10) ||
+        (data.receivedDate && data.receivedDate > new Date().toISOString().slice(0,10))) {
+      toast('Sample and received dates cannot be in the future', 'error'); return;
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9/_-]{1,49}$/.test(data.reportNo) ||
+        DB.all('oilQualityTests').some(r => String(r.reportNo || '').toLowerCase() === data.reportNo.toLowerCase())) {
+      toast('Report number must be a unique 2–50 character code', 'error'); return;
+    }
+    const shots = get('bdvShots');
+    if (shots) {
+      const values = shots.split(',').map(v => v.trim() === '' ? NaN : Number(v));
+      if (values.some(v => !Number.isFinite(v) || v < 0 || v > 100)) {
+        toast('Enter BDV shots from 0 to 100 kV', 'error'); return;
+      }
+      data.bdvShots = values;
+      data.bdvAvgKv = values.reduce((a,b) => a+b, 0) / values.length;
+    }
+    if ((data.bdvAvgKv != null && data.bdvAvgKv > 100) ||
+        (data.waterPpm != null && data.waterPpm > 500) ||
+        (data.tanMgkohG != null && data.tanMgkohG > 1) ||
+        (data.iftMnM != null && data.iftMnM > 60) ||
+        (data.tanDelta90 != null && data.tanDelta90 > 1)) {
+      toast('Check the measurement units and permitted ranges', 'error'); return;
+    }
 
     const nonNeg = ['densityKgM3','viscosity40C','viscosityM30C','flashPointC','bdvAvgKv','waterPpm','tanDelta90','tanMgkohG','iftMnM','inhibitorPct','pcbMgkg','furanUgL','oxidationStabH'];
     if (nonNeg.some(k => data[k] != null && data[k] < 0)) { toast('Lab values cannot be negative', 'error'); return; }

@@ -625,6 +625,7 @@ const ViewErectionLog = globalThis.ViewErectionLog = (() => {
   }
 
   function _proceedWithOverride(transformerId, projectId) {
+    if (!Auth.canDo('gateOverride')) { toast('Permission denied.', 'error'); return; }
     const reason = document.getElementById('erl-gate-reason')?.value?.trim();
     if (!reason) { toast('Override reason is required.', 'error'); return; }
     const me = Auth.currentUser();

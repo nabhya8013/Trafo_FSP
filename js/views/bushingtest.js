@@ -771,8 +771,14 @@ const ViewBushingTest = globalThis.ViewBushingTest = (() => {
 
     const rows    = document.querySelectorAll('.bt-bushing-row');
     const bushings = [];
+    let invalid = false;
 
     rows.forEach(row => {
+      const fields = ['.bt-b-fc1','.bt-b-mc1','.bt-b-ftd1','.bt-b-mtd1','.bt-b-fc2','.bt-b-mc2','.bt-b-mtd2','.bt-b-kv'];
+      if (fields.some(sel => {
+        const v = row.querySelector(sel)?.value;
+        return v != null && v !== '' && (!Number.isFinite(Number(v)) || Number(v) < 0);
+      })) invalid = true;
       const fc1  = parseFloat(row.querySelector('.bt-b-fc1')?.value)  || null;
       const mc1  = parseFloat(row.querySelector('.bt-b-mc1')?.value)  || null;
       const mtd1 = parseFloat(row.querySelector('.bt-b-mtd1')?.value);
@@ -803,6 +809,7 @@ const ViewBushingTest = globalThis.ViewBushingTest = (() => {
       });
     });
 
+    if (invalid) { toast('Bushing readings must be finite and non-negative.', 'error'); return; }
     if (!bushings.some(b => b.result)) {
       toast('Enter Tan δ, or factory and measured C1, for at least one bushing', 'warning');
       return;
@@ -818,8 +825,8 @@ const ViewBushingTest = globalThis.ViewBushingTest = (() => {
       assessmentDate: document.getElementById('bt-date')?.value || _today(),
       instrument:     document.getElementById('bt-instrument')?.value?.trim() || null,
       testVoltage:    parseFloat(document.getElementById('bt-testvoltage')?.value) || 10,
-      ambientTemp:    parseFloat(document.getElementById('bt-ambtemp')?.value)     || null,
-      oilTemp:        parseFloat(document.getElementById('bt-oiltemp')?.value)     || null,
+      ambientTemp:    document.getElementById('bt-ambtemp')?.value === '' ? null : Number(document.getElementById('bt-ambtemp')?.value),
+      oilTemp:        document.getElementById('bt-oiltemp')?.value === '' ? null : Number(document.getElementById('bt-oiltemp')?.value),
       bushings,
       overallResult:  overall,
       notes:          document.getElementById('bt-notes')?.value?.trim() || null,

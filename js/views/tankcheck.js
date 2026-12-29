@@ -635,6 +635,13 @@ const ViewTankCheck = globalThis.ViewTankCheck = (() => {
       deviationNoted:       g('tc-f-deviation')?.value || null,
     };
 
+    if (data.humidityPct != null && (!Number.isFinite(data.humidityPct) || data.humidityPct < 0 || data.humidityPct > 100)) {
+      toast('Relative humidity must be between 0 and 100%.', 'error'); return;
+    }
+    if (data.pressureKPa != null && (!Number.isFinite(data.pressureKPa) || data.pressureKPa < 0)) {
+      toast('Tank pressure must be a finite non-negative value.', 'error'); return;
+    }
+    if (existingId && Auth.refuseMove(TankChecks.find(existingId), data.transformerId)) return;
     // Internal Inspection Checklist results (R1 review, Section 08)
     if (data.checkType === 'INTERNAL_INSPECTION') {
       const results = {};

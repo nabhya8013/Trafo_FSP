@@ -130,9 +130,9 @@ try {
     const course = add('trainingCourses', 'TrainingCourse', { name: 'Work at height', code: 'TRG-1', validityMonths: 12 });
     const trained = add('trainingRecords', 'TrainingRecord', { userId: secondId, courseId: course, completedAt: '2025-01-05', status: 'VALID' });
     const clearance = add('chargingClearances', 'ChargingClearance', { clearanceNumber: 'CC-1', transformerId: t.id, workOrderId: wo.id,
-      status: 'PENDING', ...Object.fromEntries(['tankChecksDone', 'foundationChecksDone', 'oilFilledVerified', 'nitrogenRelieved',
-        'bushingsInstalled', 'coolerConnected', 'buchholzPrimed', 'oltcOilFilled', 'earthingConnected', 'relaySettingsDone', 'ptwIssued',
-        'calibrationValid', 'clearanceFromSafety'].map(key => [key, true])) });
+      status: 'PENDING', ...Object.fromEntries(['preCommDone', 'relaySettingsDone', 'protectionDone', 'checklistDone',
+        'earthingConnected', 'fireProtectionReady', 'oilFilledVerified', 'buchholzPrimed', 'coolerConnected',
+        'oltcOilFilled', 'scadaReady', 'ptwIssued', 'signaturesVerified'].map(key => [key, true])) });
     return { p: p.id, t: t.id, wo: wo.id, ra: ra.id, ps: ps.id, test: test.id, author: me, day, cert, dev, course, trained, clearance, secondId };
   }, secondId);
   await synced(author, 'new records');

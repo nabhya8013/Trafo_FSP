@@ -505,7 +505,13 @@ const ViewPunchList = globalThis.ViewPunchList = (() => {
     const targetDate     = document.getElementById('pl-upd-target')?.value   || null;
     const resolutionNote = document.getElementById('pl-upd-resolution')?.value?.trim() || null;
 
-    if (['RESOLVED', 'WAIVED'].includes(status) && !resolutionNote) {
+    if (!Auth.canDo('manageQuality')) { toast('Permission denied', 'danger'); return; }
+    if (!STATUSES.includes(status) || !PRIORITIES.includes(priority)) { toast('Invalid status or priority', 'danger'); return; }
+    if (p.status === 'CLOSED' && status !== 'CLOSED') { toast('Closed items cannot be reopened here', 'danger'); return; }
+    if (['CLOSED','WAIVED'].includes(status) && status !== p.status && Auth.wrote(p)) {
+      toast('A different user must close or waive this item', 'danger'); return;
+    }
+    if (['RESOLVED', 'WAIVED', 'CLOSED'].includes(status) && !resolutionNote) {
       toast(`${status === 'WAIVED' ? 'Justification' : 'Resolution note'} is required when setting status to ${status}`, 'danger');
       return;
     }
