@@ -114,6 +114,34 @@ jobs:
       - name: Verify Phase 6 reviewer controls
         run: node --test phase6_review_ui.test.mjs
 
+      - name: Verify Phase 8 safe load harness
+        working-directory: backend
+        run: python -m pytest -q test_phase8_load.py
+
+      - name: Measure Phase 8 disposable PostgreSQL load
+        env:
+          PHASE8_ADMIN_URL: postgresql://app_runtime:ci_password@127.0.0.1:5432/postgres
+        run: |
+          mkdir -p artifacts/phase8
+          python scripts/phase8_load.py --workers 1 --iterations 20 --seconds 60 --output artifacts/phase8/api-1.json
+          python scripts/phase8_load.py --workers 4 --iterations 20 --seconds 60 --output artifacts/phase8/api-4.json
+          python scripts/phase8_load.py --workers 8 --iterations 20 --seconds 60 --output artifacts/phase8/api-8.json
+
+      - name: Measure Phase 8 browser exports
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: |
+          npm install --no-save --no-package-lock playwright-core@1.55.0
+          node phase8_export_load.test.mjs > artifacts/phase8/exports.txt
+
+      - name: Upload Phase 8 load evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase8-disposable-load
+          path: artifacts/phase8/
+          if-no-files-found: warn
+
       - name: Run Phase 6 browser acceptance against disposable PostgreSQL
         env:
           CHROME_BIN: /usr/bin/google-chrome
