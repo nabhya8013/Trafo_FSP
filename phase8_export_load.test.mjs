@@ -12,7 +12,7 @@ for (const candidate of ['playwright-core', 'playwright', process.env.PLAYWRIGHT
   }
 }
 if (!playwright) throw new Error('Install playwright-core or set PLAYWRIGHT_MODULE.');
-const executablePath = [process.env.CHROMIUM_PATH,
+const executablePath = [process.env.CHROME_BIN, process.env.CHROMIUM_PATH,
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   playwright.chromium.executablePath()].find(path => path && existsSync(path));
