@@ -301,10 +301,11 @@ with TestClient(app) as client:
     op = {"operation_id":f"op-{run_id}", "device_id":f"device-{run_id}", "entity_type":"commissioning", "entity_id":f"record-{run_id}", "kind":"create", "data":{"status":"DRAFT", "payload":preserved}}
     pushed = client.post("/api/v1/sync/push", json={"operations":[op]}, headers={"X-CSRF-Token":csrf})
     assert pushed.json()["results"][0]["data"]["payload"] == preserved
-    db = SessionLocal()
     from app.models import Record
-    assert db.get(Record, f"record-{run_id}").payload == preserved
-    db.close()
+    with SessionLocal() as db:
+        if db.bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('app.tenant_id', :tenant_id, true)"), {"tenant_id": tenant.id})
+        assert db.get(Record, f"record-{run_id}").payload == preserved
     pulled = client.get("/api/v1/sync/pull?cursor=0").json()["items"]
     assert next(item for item in pulled if item["entity_id"] == f"record-{run_id}")["data"]["payload"] == preserved
     assert pushed.status_code == 200 and pushed.json()["results"][0]["status"] == "accepted", pushed.text
