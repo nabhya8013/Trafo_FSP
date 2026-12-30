@@ -613,6 +613,29 @@ def test_release_gate_covers_approvals_but_not_logs(api):
         ok(api.create("me", kind, "COMPLETED", {"notes": "n"}, api.world.unaccepted))
 
 
+def test_delete_checks_owner_and_version_and_emits_one_tombstone(api):
+    original = ok(api.create("me", "deviations", "OPEN", {"description": "Torque"}))
+    current = ok(api.update("me", original, description="Torque checked"))
+    refused(api.delete("sm", original), "NOT_OWNER")
+    conflict = refused(api.delete("me", original))
+    assert conflict.get("code") == "VERSION_CONFLICT" or conflict.get("status") == "conflict"
+    deleted = ok(api.delete("me", current))
+    assert deleted["deleted_at"] and deleted["version"] == current["version"] + 1
+    repeated = ok(api.delete("me", original))
+    assert repeated["id"] == deleted["id"] and repeated["version"] == deleted["version"]
+    assert repeated["deleted_at"] and repeated["payload"] == deleted["payload"]
+    with SessionLocal() as db:
+        changes = db.scalars(select(ChangeLog).where(
+            ChangeLog.tenant_id == current["tenant_id"], ChangeLog.entity_id == current["id"],
+            ChangeLog.kind == "delete")).all()
+        events = db.scalars(select(AuditEvent).where(
+            AuditEvent.tenant_id == current["tenant_id"], AuditEvent.entity_id == current["id"],
+            AuditEvent.action == ("sync.delete" if api.mode == "sync" else "record.delete"))).all()
+        assert len(changes) == len(events) == 1
+        if api.mode == "sync":
+            assert events[0].details["source"] == "client_sync"
+
+
 def test_null_status_in_a_snapshot_means_unchanged(world):
     api = Api(world, "sync")
     row = ok(api.create("me", "deviations", "OPEN", {"description": "d"}))
