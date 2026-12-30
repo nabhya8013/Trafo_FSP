@@ -5,7 +5,9 @@ import os
 from hashlib import sha256
 import smtplib
 from pathlib import Path
+from random import uniform
 from secrets import token_urlsafe
+from time import sleep
 from uuid import uuid4
 from argon2 import PasswordHasher
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -13,12 +15,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from . import access, attachments
 from .config import get_settings
 from .db import Base, engine, get_db
-from .models import AuditEvent, AuthToken, ChangeLog, Project, RateLimit, Record, Session, SyncOperation, Tenant, TenantMembership, Transformer, User, utcnow, uid
+from .models import AuditEvent, AuthToken, ChangeLog, Project, RateLimit, Record, Session, Tenant, TenantMembership, Transformer, User, utcnow, uid
+from .sync_idempotency import claim_sync_operation
 from .mfa import consume_totp, matching_counter, new_secret, totp_code  # noqa: F401 (totp_code is used by tests)
 from .intelligence import RULE_SET_VERSION, decision, validate_project, validate_transformer
 from .approval_rules import (WORKFLOWS, authenticated_review, canonical_status, changed_fields, deletion_blocked, is_approval, may_update,
@@ -89,6 +92,74 @@ def persist_validation(row, result):
     row.validation_status = result["outcome"]
     row.validation_state = result
     row.validation_rule_set = result.get("rule_set_version", RULE_SET_VERSION)
+
+def update_asset(db, ident, row, changes: dict, *, source: str):
+    """Validate and write a locked project or transformer in the caller's transaction."""
+    entity = "project" if isinstance(row, Project) else "transformer"
+    version = changes.get("base_version")
+    if version is None:
+        fail(409, "VERSION_CONFLICT", "base_version is required for asset updates", {"current": dump(row)})
+    if version != row.version:
+        fail(409, "VERSION_CONFLICT", f"{entity.title()} was changed on the server", {"current": dump(row)})
+    # A null payload leaves the stored object unchanged. Null keys inside it are retained.
+    if changes.get("payload") is not None and not isinstance(changes["payload"], dict):
+        fail(422, "INVALID_PAYLOAD", "Payload must be an object")
+    payload = {**(row.payload or {}), **(changes.get("payload") or {})}
+    fields = ("name", "status") if entity == "project" else ("tag", "status", "project_id")
+    limits = {"name": 200, "tag": 120, "status": 40, "project_id": 36}
+    for key in fields:
+        if key not in changes:
+            continue
+        value = changes[key]
+        if value is None and key == "project_id":
+            continue
+        if not isinstance(value, str) or not value.strip() or len(value) > limits[key]:
+            fail(422, "INVALID_FIELD", f"{key} must be nonblank text of at most {limits[key]} characters")
+    field, alias = ("name", "title") if entity == "project" else ("tag", "tagNumber")
+    if field in changes and alias in (row.payload or {}) and alias not in (changes.get("payload") or {}):
+        payload[alias] = changes[field]
+    if entity == "transformer" and "tag" in changes and db.scalar(select(Transformer.id).where(
+            Transformer.tenant_id == row.tenant_id, Transformer.tag == changes["tag"], Transformer.id != row.id)):
+        fail(409, "DUPLICATE_TAG", "Transformer tag already exists")
+    if entity == "transformer" and changes.get("project_id") is not None and not db.scalar(select(Project.id).where(
+            Project.id == changes["project_id"], Project.tenant_id == ident["tenant"].id, Project.deleted_at.is_(None))):
+        fail(404, "PROJECT_NOT_FOUND", "Project is outside scope")
+    if attachments.references_deleted_file(db, row.tenant_id, entity, row.id, payload):
+        fail(409, "ATTACHMENT_DELETED", "Upload the deleted file again before referencing it")
+    try:
+        controls = ProjectPatch.model_validate({key: changes[key] for key in
+                    ("override_confirmations", "override_reason") if key in changes})
+    except ValueError:
+        fail(422, "INVALID_OVERRIDE", "Invalid override confirmations or reason")
+    validate = validate_project if entity == "project" else validate_transformer
+    reason = controls.override_reason
+    guard = guard_intelligence(validate(payload), ident, controls.override_confirmations, reason)
+    for key in fields:
+        if key in changes:
+            setattr(row, key, changes[key])
+    row.payload = payload
+    persist_validation(row, guard)
+    row.version += 1
+    db.flush()
+    data = dump(row)
+    db.add(ChangeLog(tenant_id=row.tenant_id, entity_type=entity, entity_id=row.id, kind="update",
+                     version=row.version, payload=data, actor_id=ident["user"].id))
+    audit_details = {"guardrail": guard}
+    if guard["overridden"]:
+        audit_details["override_reason"] = reason.strip()
+    if source == "sync":
+        audit_details["source"] = "client_sync"
+    audit(db, ident, f"{entity}.update" if source == "direct" else "sync.accept", entity, row.id, audit_details)
+    return data
+
+def commit_asset_update(db, ident, row, body):
+    try:
+        data = update_asset(db, ident, row, body.model_dump(exclude_unset=True), source="direct")
+        db.commit()
+        return data
+    except IntegrityError:
+        db.rollback()
+        fail(409, "DUPLICATE_TAG", "Transformer tag already exists")
 def delete_entity(db, ident, row, entity_type: str, base_version: int | None, source: str):
     """Emit one tombstone for a tenant-owned entity; repeat deletes are harmless."""
     if row.created_by != ident["user"].id and ident["membership"].role != "ADMIN":
@@ -560,13 +631,7 @@ def create_project(body: ProjectInput, ident=Depends(role(*PROJECT_WRITE_ROLES))
 def patch_project(project_id: str, body: ProjectPatch, ident=Depends(role(*PROJECT_WRITE_ROLES)), db: DBSession = Depends(get_db)):
     row = db.scalar(select(Project).where(Project.id == project_id, Project.tenant_id == ident["tenant"].id, Project.deleted_at.is_(None)).with_for_update())
     if not row: fail(404, "PROJECT_NOT_FOUND", "Project is outside scope")
-    if body.base_version is not None and body.base_version != row.version: fail(409, "VERSION_CONFLICT", "Project was changed on the server", {"current": dump(row)})
-    merged_payload = body.payload if body.payload is not None else row.payload
-    if attachments.references_deleted_file(db, row.tenant_id, "project", row.id, merged_payload):
-        fail(409, "ATTACHMENT_DELETED", "Upload the deleted file again before referencing it")
-    guard = guard_intelligence(validate_project(merged_payload), ident, body.override_confirmations, body.override_reason)
-    for key, value in body.model_dump(exclude_unset=True, exclude={"base_version", "override_confirmations", "override_reason"}).items(): setattr(row, key, value)
-    persist_validation(row, guard); row.version += 1; db.flush(); db.add(ChangeLog(tenant_id=row.tenant_id, entity_type="project", entity_id=row.id, kind="update", version=row.version, payload=dump(row), actor_id=ident["user"].id)); audit(db, ident, "project.update", "project", row.id, {"guardrail": guard}); db.commit(); return dump(row)
+    return commit_asset_update(db, ident, row, body)
 @app.get("/api/v1/transformers")
 def transformers(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100), ident=Depends(auth), db: DBSession = Depends(get_db)):
     rows = db.scalars(select(Transformer).where(Transformer.tenant_id == ident["tenant"].id, Transformer.deleted_at.is_(None), access.visible_clause(db, ident, "transformer")).order_by(Transformer.created_at, Transformer.id).offset(offset).limit(limit + 1)).all()
@@ -591,19 +656,7 @@ def create_transformer(body: TransformerInput, ident=Depends(role(*TRANSFORMER_W
 def patch_transformer(transformer_id: str, body: TransformerPatch, ident=Depends(role(*TRANSFORMER_WRITE_ROLES)), db: DBSession = Depends(get_db)):
     row = db.scalar(select(Transformer).where(Transformer.id == transformer_id, Transformer.tenant_id == ident["tenant"].id, Transformer.deleted_at.is_(None)).with_for_update())
     if not row: fail(404, "TRANSFORMER_NOT_FOUND", "Transformer is outside scope")
-    if body.base_version is not None and body.base_version != row.version: fail(409, "VERSION_CONFLICT", "Transformer was changed on the server", {"current": dump(row)})
-    if body.project_id is not None and not db.scalar(select(Project).where(
-        Project.id == body.project_id,
-        Project.tenant_id == ident["tenant"].id,
-        Project.deleted_at.is_(None),
-    )):
-        fail(404, "PROJECT_NOT_FOUND", "Project is outside scope")
-    merged_payload = body.payload if body.payload is not None else row.payload
-    if attachments.references_deleted_file(db, row.tenant_id, "transformer", row.id, merged_payload):
-        fail(409, "ATTACHMENT_DELETED", "Upload the deleted file again before referencing it")
-    guard = guard_intelligence(validate_transformer(merged_payload), ident, body.override_confirmations, body.override_reason)
-    for key, value in body.model_dump(exclude_unset=True, exclude={"base_version", "override_confirmations", "override_reason"}).items(): setattr(row, key, value)
-    persist_validation(row, guard); row.version += 1; db.flush(); db.add(ChangeLog(tenant_id=row.tenant_id, entity_type="transformer", entity_id=row.id, kind="update", version=row.version, payload=dump(row), actor_id=ident["user"].id)); audit(db, ident, "transformer.update", "transformer", row.id, {"guardrail": guard}); db.commit(); return dump(row)
+    return commit_asset_update(db, ident, row, body)
 
 @app.get("/api/v1/projects/{project_id}")
 def get_project(project_id: str, ident=Depends(auth), db: DBSession = Depends(get_db)):
@@ -789,7 +842,29 @@ def override_vacuum_result(record_id: str, body: VacuumOverrideInput, ident=Depe
 
 
 @app.post("/api/v1/sync/push")
-def sync_push(batch: SyncBatch, ident=Depends(write_auth), db: DBSession = Depends(get_db)):
+def sync_push(batch: SyncBatch, request: Request, ident=Depends(write_auth), db: DBSession = Depends(get_db)):
+    tenant_id = ident["tenant"].id
+    for attempt in range(3):
+        try:
+            if attempt:
+                # Rollback clears tenant scope. Reauthenticate for the new transaction.
+                ident = write_auth(request, auth(request, db))
+                if ident["tenant"].id != tenant_id:
+                    fail(401, "INVALID_SESSION", "Session tenant changed")
+            return _sync_push_once(batch.model_copy(deep=True), ident, db)
+        except DBAPIError as exc:
+            code = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+            if code not in {"40P01", "40001"}:
+                raise
+            db.rollback()
+            if attempt == 2:
+                raise HTTPException(503, {"code": "SYNC_RETRY_REQUIRED", "message": "Sync is busy. Retry this batch."},
+                                    headers={"Retry-After": "1"}) from exc
+            logger.warning("Retrying sync transaction after PostgreSQL %s (attempt %d)", code, attempt + 1)
+            sleep(uniform(0.025, 0.075) * (2 ** attempt))
+
+
+def _sync_push_once(batch: SyncBatch, ident: dict, db: DBSession):
     out = []
     tenant_id = ident["tenant"].id
     membership = ident["membership"]
@@ -797,11 +872,7 @@ def sync_push(batch: SyncBatch, ident=Depends(write_auth), db: DBSession = Depen
     for op in batch.operations:
         request_hash = sha256(json.dumps(op.model_dump(), sort_keys=True,
                                          separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
-        previous = db.scalar(select(SyncOperation).where(
-            SyncOperation.tenant_id == tenant_id,
-            SyncOperation.device_id == op.device_id,
-            SyncOperation.operation_id == op.operation_id,
-        ))
+        claim, previous = claim_sync_operation(db, tenant_id, op.device_id, op.operation_id, request_hash)
         if previous:
             stored = dict(previous.result)
             prior_hash = stored.pop("_request_hash", None)
@@ -879,16 +950,26 @@ def sync_push(batch: SyncBatch, ident=Depends(write_auth), db: DBSession = Depen
             result = reject("ALREADY_EXISTS")
         elif op.kind == "update" and not row:
             result = reject("UNKNOWN_ENTITY")
+        elif row and op.kind == "update" and isinstance(row, (Project, Transformer)) and op.base_version is None:
+            result = {"operation_id": op.operation_id, "status": "conflict", "current": dump(row),
+                      "message": "base_version is required for asset updates"}
         elif row and op.base_version is not None and row.version != op.base_version:
             result = {"operation_id": op.operation_id, "status": "conflict", "current": dump(row)}
 
+        asset_update = op.kind == "update" and isinstance(row, (Project, Transformer))
         record_data = op.data.get("record", op.data.get("payload"))
-        if record_data is None:
+        if asset_update and ("record" in op.data or "payload" in op.data):
+            # An explicit null is a no-op, just like an omitted payload.
+            record_data = {} if record_data is None else record_data
+        elif record_data is None:
             envelope_keys = {"operation_id", "device_id", "entity_type", "entity_id", "kind",
                              "base_version", "status", "project_id", "projectId",
                              "transformer_id", "transformerId", "id", "entityId", "version",
                              "serverVersion", "createdAt", "updatedAt", "deletedAt", "created_at",
                              "updated_at", "deleted_at", "tenant_id", "created_by", "record_type"}
+            if asset_update:
+                envelope_keys.update({"name", "tag", "override_confirmations", "override_reason"})
+                envelope_keys.add("title" if isinstance(row, Project) else "tagNumber")
             record_data = {k: v for k, v in op.data.items() if k not in envelope_keys}
         payload = {**((row.payload or {}) if row else {}), **record_data} if isinstance(record_data, dict) else record_data
         if result is None and not isinstance(payload, dict):
@@ -902,7 +983,7 @@ def sync_push(batch: SyncBatch, ident=Depends(write_auth), db: DBSession = Depen
             denied = access.denied_target(db, ident, project_id, transformer_id, payload, row)
             if denied:
                 result = reject(f"{denied}_NOT_FOUND")
-        if result is None and op.entity_type in {"transformer", *ALLOWED_TYPES} and project_id:
+        if result is None and not asset_update and op.entity_type in {"transformer", *ALLOWED_TYPES} and project_id:
             project = db.scalar(select(Project).where(Project.id == project_id, Project.tenant_id == tenant_id, Project.deleted_at.is_(None)))
             if not project:
                 result = reject("PROJECT_NOT_FOUND")
@@ -918,7 +999,7 @@ def sync_push(batch: SyncBatch, ident=Depends(write_auth), db: DBSession = Depen
             result = reject("TRANSFORMER_REQUIRED")
 
         scope_changed = isinstance(row, Record) and (project_id != row.project_id or transformer_id != row.transformer_id)
-        if result is None and row and isinstance(payload, dict) and attachments.references_deleted_file(
+        if result is None and row and not asset_update and isinstance(payload, dict) and attachments.references_deleted_file(
                 db, tenant_id, op.entity_type, row.id, payload):
             result = reject("ATTACHMENT_DELETED")
         if result is None and op.entity_type in ALLOWED_TYPES:
@@ -946,7 +1027,7 @@ def sync_push(batch: SyncBatch, ident=Depends(write_auth), db: DBSession = Depen
                 result = {"operation_id": op.operation_id, "status": "rejected", "error": {"code": "INVALID_RECORD", "details": errors}}
 
         guard = None
-        if result is None and op.entity_type in {"project", "transformer"}:
+        if result is None and op.entity_type in {"project", "transformer"} and not asset_update:
             candidate = {**((row.payload or {}) if row else {}), **payload}
             findings = validate_project(candidate) if op.entity_type == "project" else validate_transformer(candidate)
             try:
@@ -963,47 +1044,73 @@ def sync_push(batch: SyncBatch, ident=Depends(write_auth), db: DBSession = Depen
         if result is None:
             savepoint = db.begin_nested()
             try:
-                old_override = (row.payload or {}).get("resultOverride") if isinstance(row, Record) else None
-                old_status = row.status if isinstance(row, Record) else None
-                if row is None:
-                    if model is Project:
-                        row = Project(id=op.entity_id, tenant_id=tenant_id, name=op.data.get("title") or op.data.get("name") or "Unnamed project", created_by=ident["user"].id)
-                    elif model is Transformer:
-                        row = Transformer(id=op.entity_id, tenant_id=tenant_id, tag=op.data.get("tag") or op.data.get("tagNumber") or op.entity_id, created_by=ident["user"].id)
-                    else:
-                        row = Record(id=op.entity_id, tenant_id=tenant_id, record_type=op.entity_type, created_by=ident["user"].id)
-                    db.add(row)
-                for key in ("status", "name", "tag"):
-                    if op.data.get(key) is not None and hasattr(row, key):
-                        setattr(row, key, op.data[key])
-                if isinstance(row, Project) and op.data.get("title") is not None:
-                    row.name = op.data["title"]
-                if isinstance(row, Transformer) and op.data.get("tagNumber") is not None:
-                    row.tag = op.data["tagNumber"]
-                if hasattr(row, "project_id"):
-                    row.project_id = project_id
-                if isinstance(row, Record):
-                    row.transformer_id = transformer_id
-                row.payload = payload
-                if guard:
-                    persist_validation(row, guard)
-                row.version = 1 if op.kind == "create" else row.version + 1
-                db.flush()
-                result = {"operation_id": op.operation_id, "status": "accepted", "server_version": row.version, "data": dump(row)}
-                db.add(ChangeLog(tenant_id=tenant_id, entity_type=op.entity_type, entity_id=row.id, kind=op.kind, version=row.version, payload=dump(row), actor_id=ident["user"].id))
-                audit(db, ident, "sync.accept", op.entity_type, row.id)
-                if old_status is not None:
-                    audit_transition(db, ident, row, old_status)
-                if isinstance(row, Record) and row.record_type == "vacuumLogs" and payload.get("resultOverride") != old_override:
-                    audit(db, ident, "vacuum.result_override", op.entity_type, row.id,
-                          {"override": payload["resultOverride"], "derived_result": payload.get("leakRatePass"),
-                           "measurement": payload.get("vacuumLeakRate"), "version": row.version})
+                if asset_update:
+                    changes = {"payload": record_data, "base_version": op.base_version}
+                    changes.update({key: op.data[key] for key in ("status", "name", "tag",
+                                    "override_confirmations", "override_reason") if key in op.data})
+                    # Older browser snapshots can retain a stale name/tag beside the edited title/tagNumber.
+                    if isinstance(row, Project) and op.data.get("title") is not None:
+                        changes["name"] = op.data["title"]
+                    if isinstance(row, Transformer):
+                        if op.data.get("tagNumber") is not None:
+                            changes["tag"] = op.data["tagNumber"]
+                        if "project_id" in op.data or "projectId" in op.data:
+                            changes["project_id"] = project_id
+                    data = update_asset(db, ident, row, changes, source="sync")
+                    result = {"operation_id": op.operation_id, "status": "accepted",
+                              "server_version": row.version, "data": data}
+                else:
+                    old_override = (row.payload or {}).get("resultOverride") if isinstance(row, Record) else None
+                    old_status = row.status if isinstance(row, Record) else None
+                    if row is None:
+                        if model is Project:
+                            row = Project(id=op.entity_id, tenant_id=tenant_id, name=op.data.get("title") or op.data.get("name") or "Unnamed project", created_by=ident["user"].id)
+                        elif model is Transformer:
+                            row = Transformer(id=op.entity_id, tenant_id=tenant_id, tag=op.data.get("tag") or op.data.get("tagNumber") or op.entity_id, created_by=ident["user"].id)
+                        else:
+                            row = Record(id=op.entity_id, tenant_id=tenant_id, record_type=op.entity_type, created_by=ident["user"].id)
+                        db.add(row)
+                    for key in ("status", "name", "tag"):
+                        if op.data.get(key) is not None and hasattr(row, key):
+                            setattr(row, key, op.data[key])
+                    if isinstance(row, Project) and op.data.get("title") is not None:
+                        row.name = op.data["title"]
+                    if isinstance(row, Transformer) and op.data.get("tagNumber") is not None:
+                        row.tag = op.data["tagNumber"]
+                    if hasattr(row, "project_id"):
+                        row.project_id = project_id
+                    if isinstance(row, Record):
+                        row.transformer_id = transformer_id
+                    row.payload = payload
+                    if guard:
+                        persist_validation(row, guard)
+                    row.version = 1 if op.kind == "create" else row.version + 1
+                    db.flush()
+                    result = {"operation_id": op.operation_id, "status": "accepted", "server_version": row.version, "data": dump(row)}
+                    db.add(ChangeLog(tenant_id=tenant_id, entity_type=op.entity_type, entity_id=row.id, kind=op.kind, version=row.version, payload=dump(row), actor_id=ident["user"].id))
+                    audit(db, ident, "sync.accept", op.entity_type, row.id)
+                    if old_status is not None:
+                        audit_transition(db, ident, row, old_status)
+                    if isinstance(row, Record) and row.record_type == "vacuumLogs" and payload.get("resultOverride") != old_override:
+                        audit(db, ident, "vacuum.result_override", op.entity_type, row.id,
+                              {"override": payload["resultOverride"], "derived_result": payload.get("leakRatePass"),
+                               "measurement": payload.get("vacuumLeakRate"), "version": row.version})
                 savepoint.commit()
+            except HTTPException as exc:
+                savepoint.rollback()
+                detail = exc.detail
+                result = reject(detail["code"])
+                if detail.get("details"):
+                    result["error"]["details"] = detail["details"]
             except IntegrityError:
                 savepoint.rollback()
-                result = reject("ID_CONFLICT")
-        db.add(SyncOperation(id=uid(), tenant_id=tenant_id, device_id=op.device_id,
-                             operation_id=op.operation_id, result={**result, "_request_hash": request_hash}))
+                if asset_update and op.entity_type == "transformer" and changes.get("tag") and db.scalar(
+                        select(Transformer.id).where(Transformer.tenant_id == tenant_id,
+                        Transformer.tag == changes["tag"], Transformer.id != op.entity_id)):
+                    result = reject("DUPLICATE_TAG")
+                else:
+                    result = reject("ID_CONFLICT")
+        claim.result = {**result, "_request_hash": request_hash}
         db.flush()  # a repeat later in the same batch must find this answer
         out.append(result)
     db.commit()

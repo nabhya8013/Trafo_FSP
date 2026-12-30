@@ -3,8 +3,6 @@ import { readRecord } from './postgres.mjs';
 // All mutations go through the rendered forms. The database is read independently
 // after sync so array order, keys, types and omitted blank rows are observable.
 export async function run({ page, assert, record }) {
-  // Offset this browser workload from the other concurrently running groups.
-  await new Promise(resolve => setTimeout(resolve, 90_000));
   const loc = selector => page.locator(selector);
   const fill = (selector, value) => loc(selector).fill(String(value));
   const select = (selector, value) => loc(selector).selectOption(value);

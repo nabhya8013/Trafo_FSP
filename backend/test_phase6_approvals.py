@@ -6,7 +6,10 @@ from phase6_support import isolated_case, site
 
 
 def prepare_transformer(site):
-    response = site.admin.patch(f"/api/v1/transformers/{site.transformer_id}", json={"payload": {}})
+    path = f"/api/v1/transformers/{site.transformer_id}"
+    current = site.admin.get(path)
+    assert current.status_code == 200, current.text
+    response = site.admin.patch(path, json={"payload": {}, "base_version": current.json()["version"]})
     assert response.status_code == 200, response.text
     assert response.json()["validation_status"] == "ACCEPTED"
 

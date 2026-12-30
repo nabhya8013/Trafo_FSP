@@ -275,6 +275,39 @@ def test_simultaneous_duplicate_uploads_are_harmless(world):
     assert len(list(stored_file(attachment_id).parent.iterdir())) == 1
 
 
+@pytest.mark.parametrize("failure", ["read", "replace"])
+def test_atomic_write_retries_transient_file_sharing_errors(tmp_path, monkeypatch, failure):
+    path = tmp_path / "content"
+    data = b"verified content"
+    if failure == "read":
+        path.write_bytes(data)
+    original_read, original_replace = Path.read_bytes, attachments.os.replace
+    calls = 0
+
+    def read(target):
+        nonlocal calls
+        if failure == "read" and target == path:
+            calls += 1
+            if calls == 1:
+                raise PermissionError("file temporarily in use")
+        return original_read(target)
+
+    def replace(source, target):
+        nonlocal calls
+        if failure == "replace":
+            calls += 1
+            if calls == 1:
+                raise PermissionError("file temporarily in use")
+        return original_replace(source, target)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    monkeypatch.setattr(attachments.os, "replace", replace)
+    monkeypatch.setattr(attachments, "sleep", lambda _: None)
+    attachments.write_atomically(path, data)
+    assert calls == 2 and path.read_bytes() == data
+    assert list(tmp_path.iterdir()) == [path]
+
+
 def test_filename_cannot_leave_the_upload_folder(world):
     root = Path(attachments.settings.upload_dir).resolve()
     for filename in ("..", "../../evil.png", "..\\..\\evil.png", "a\r\nb.png"):

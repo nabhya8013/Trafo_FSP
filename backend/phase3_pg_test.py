@@ -19,7 +19,7 @@ def run():
 
     from argon2 import PasswordHasher
     from fastapi.testclient import TestClient
-    from sqlalchemy import func, select
+    from sqlalchemy import func, select, text
 
     from app.db import SessionLocal, engine
     from app.main import app
@@ -133,6 +133,7 @@ def run():
             assert repeated.json()["deleted_at"] is not None
             assert client.get(path).status_code == 404
             with SessionLocal() as db:
+                db.execute(text("SELECT set_config('app.tenant_id', :tenant, true)"), {"tenant": tenant_a})
                 assert db.scalar(select(func.count()).select_from(ChangeLog).where(
                     ChangeLog.entity_id == first.json()["id"], ChangeLog.entity_type == entity,
                     ChangeLog.kind == "delete")) == 1
@@ -217,6 +218,7 @@ def run():
         assert push(outsider, oh, "project", project_id, "delete", version=3)[0]["status"] == "rejected"
 
         with SessionLocal() as db:
+            db.execute(text("SELECT set_config('app.tenant_id', :tenant, true)"), {"tenant": tenant_a})
             project = db.get(Project, project_id)
             record = db.get(Record, record_id)
             attachment = db.get(Attachment, attachment_id)
@@ -226,6 +228,7 @@ def run():
             assert attachment.tenant_id == tenant_a and attachment.owner_id == project_id
             assert db.scalar(select(func.count()).select_from(ChangeLog).where(ChangeLog.entity_id == project_id, ChangeLog.kind == "delete")) == 1
             assert db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.entity_id == project_id, AuditEvent.action == "sync.delete")) == 1
+            db.execute(text("SELECT set_config('app.tenant_id', :tenant, true)"), {"tenant": tenant_b})
             assert db.scalar(select(func.count()).select_from(SyncOperation).where(SyncOperation.tenant_id == tenant_b)) >= 2
 
     with TestClient(app) as fresh:
