@@ -54,7 +54,8 @@ def run():
                         created = push("create", "create", entity_id, sync_data)
                         assert created["status"] == ("accepted" if permitted else "rejected"), (role, entity, created)
                         if permitted:
-                            assert push("update", "update", entity_id, sync_data)["status"] == "accepted"
+                            updated = push("update", "update", entity_id, sync_data, 1)
+                            assert updated["status"] == "accepted", (role, entity, updated)
                             assert push("delete", "stale-delete", entity_id, {}, 1)["status"] == "conflict"
                             assert push("delete", "delete", entity_id, {})["status"] == "accepted"
                     if role == "VIEWER":
