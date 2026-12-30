@@ -67,9 +67,10 @@ const TFSPApi = (() => {
   async function listAttachments(ownerType, ownerId) { return forAccount(async check => { await ensureSession(); check(); return (await (await fileRequest(`/api/v1/attachments?${new URLSearchParams({ owner_type: ownerType, owner_id: ownerId })}`)).json()).items || []; }); }
   async function downloadAttachment(id) { return forAccount(async check => { await ensureSession(); check(); return new Uint8Array(await (await fileRequest(`/api/v1/attachments/${encodeURIComponent(id)}/download`)).arrayBuffer()); }); }
   async function listUsers() { return request('/api/v1/admin/users'); }
+  async function listPtwAssignees() { return forAccount(async check => { await ensureSession(); check(); return request('/api/v1/ptw/assignees'); }); }
   async function updateUserRole(id, role) { await ensureSession(); return request(`/api/v1/admin/users/${encodeURIComponent(id)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }); }
   async function updateUserExtraRoles(id, role, roles) { await ensureSession(); return request(`/api/v1/admin/users/${encodeURIComponent(id)}/extra-roles`, { method: 'PUT', body: JSON.stringify({ role, roles }) }); }
   async function updateUserAssignedTransformer(id, transformerId) { await ensureSession(); return request(`/api/v1/admin/users/${encodeURIComponent(id)}/assigned-transformer`, { method: 'PUT', body: JSON.stringify({ transformer_id: transformerId || null }) }); }
   function url() { return base(); }
-  return { enabled, login, ensureSession, logout, ready, push, pull, initAttachment, uploadAttachment, listAttachments, downloadAttachment, listUsers, updateUserRole, updateUserExtraRoles, updateUserAssignedTransformer, url, setEnabled: v => localStorage.setItem('tfsp_api_enabled', String(v)), setUrl: v => localStorage.setItem('tfsp_api_url', v) };
+  return { enabled, login, ensureSession, logout, ready, push, pull, initAttachment, uploadAttachment, listAttachments, downloadAttachment, listUsers, listPtwAssignees, updateUserRole, updateUserExtraRoles, updateUserAssignedTransformer, url, setEnabled: v => localStorage.setItem('tfsp_api_enabled', String(v)), setUrl: v => localStorage.setItem('tfsp_api_url', v) };
 })();

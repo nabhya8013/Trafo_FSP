@@ -35,6 +35,12 @@ const ViewAttendance = globalThis.ViewAttendance = (() => {
     },
   };
 
+  function _validActualDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
+    const d = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(d.valueOf()) && d.toISOString().slice(0, 10) === value && value >= '1950-01-01';
+  }
+
   function _calcHours(inTime, outTime, extraDays = 0) {
     try {
       const [ih, im] = inTime.split(':').map(Number);
@@ -233,6 +239,14 @@ const ViewAttendance = globalThis.ViewAttendance = (() => {
     });
     if (!valid) { Validate.showErrors(errors, document.getElementById('att-form')); return; }
 
+    if (!_validActualDate(data.date) || data.date > _localDate()) { toast('Enter a valid date no later than today', 'error'); return; }
+    if (outTime && (outTime <= inTime || data.hoursOnSite == null)) { toast('Check-out must be after check-in on the same day', 'error'); return; }
+    if (data.badgeNumber && (!/^[A-Za-z0-9][A-Za-z0-9/_-]{1,49}$/.test(data.badgeNumber) ||
+      AttendanceRecords.all().some(r => r.id !== editId && String(r.badgeNumber || '').toLowerCase() === data.badgeNumber.toLowerCase()))) {
+      toast('Enter a valid, unique badge number', 'error'); return;
+    }
+    if (data.projectId && !DB.find('projects', data.projectId)) { toast('Select an existing project', 'error'); return; }
+
     if (editId) { AttendanceRecords.update(editId, data, actor); toast('Record updated.', 'success'); }
     else        { AttendanceRecords.create(data, actor);          toast('Checked in.', 'success'); }
 
@@ -243,6 +257,11 @@ const ViewAttendance = globalThis.ViewAttendance = (() => {
   function quickCheckout(id) {
     const actor  = Auth.currentUser()?.id || 'system';
     const now    = new Date().toTimeString().slice(0,5);
+    const record = AttendanceRecords.find(id);
+    if (!record || record.checkOutTime) return;
+    if (record.date >= _localDate() && now <= record.checkInTime) {
+      toast('Check-out must be after check-in', 'error'); return;
+    }
     AttendanceRecords.checkout(id, now, actor);
     toast('Checked out.', 'success');
     render();
@@ -272,9 +291,9 @@ const ViewAttendance = globalThis.ViewAttendance = (() => {
       const onSiteNow = r.checkInTime && !r.checkOutTime;
       return `<tr>
         <td>${Fmt.date(r.date)}</td>
-        <td>${r.personName}</td>
+        <td>${esc(r.personName)}</td>
         <td>${esc(r.company||'—')}</td>
-        <td>${r.role||'—'}</td>
+        <td>${esc(r.role||'—')}</td>
         <td>${r.checkInTime||'—'}</td>
         <td>${r.checkOutTime||'—'}</td>
         <td>${r.hoursOnSite != null ? r.hoursOnSite + ' h' : '—'}</td>
@@ -300,7 +319,7 @@ const ViewAttendance = globalThis.ViewAttendance = (() => {
     const r = AttendanceRecords.find(id);
     if (!r || Auth.refuseDelete(r)) return;
     Modal.open('Confirm Delete', `
-      <p>Delete attendance record for <strong>${r.personName}</strong> on <strong>${Fmt.date(r.date)}</strong>?</p>
+      <p>Delete attendance record for <strong>${esc(r.personName)}</strong> on <strong>${Fmt.date(r.date)}</strong>?</p>
       <div class="csp-style-b28325de19">
         <button class="btn btn-secondary" data-csp-onclick="${sealDelegatedAction`Modal.close()`}">Cancel</button>
         <button class="btn btn-danger"    data-csp-onclick="${sealDelegatedAction`ViewAttendance._doDelete('${id}')`}">Delete</button>

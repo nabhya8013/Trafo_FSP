@@ -454,6 +454,11 @@ const ViewWarranty = globalThis.ViewWarranty = (() => {
           <input name="attachmentNotes" placeholder="List any physical documents, photos, test reports attached…" id="warranty-attachmentNotes-10">
         </div>
 
+        <div class="form-group">
+          <label for="warranty-override">Commercial decision / expiry override reason</label>
+          <textarea name="overrideReason" id="warranty-override" rows="2"></textarea>
+        </div>
+
         <div class="form-actions">
           <button type="button" class="btn btn-secondary" data-csp-onclick="${sealDelegatedAction`Modal.close()`}">Cancel</button>
           <button type="submit" class="btn btn-primary">Raise Claim</button>
@@ -471,6 +476,21 @@ const ViewWarranty = globalThis.ViewWarranty = (() => {
   function createClaim(transformerId, fd) {
     const u = Auth.currentUser();
     const t = Transformers.find(transformerId);
+    const raised = fd.get('raisedDate') || new Date().toISOString().slice(0, 10);
+    const expiry = fd.get('warrantyExpiry') || '';
+    const dlp = fd.get('dlpEndDate') || '';
+    const cost = fd.get('estimatedCostINR');
+    if (!t || !String(fd.get('defectDescription') || '').trim() ||
+      (cost && (!Number.isFinite(Number(cost)) || Number(cost) < 0))) {
+      toast('Select a transformer and enter a description and valid cost', 'danger'); return;
+    }
+    const overrideReason = String(fd.get('overrideReason') || '').trim();
+    if (raised > new Date(Date.now() + 86400000).toISOString().slice(0, 10)) {
+      toast('Raised date cannot be in the future', 'danger'); return;
+    }
+    if (((expiry && expiry < raised) || (dlp && dlp < raised)) && !overrideReason) {
+      toast('Expired warranty or DLP requires a commercial decision and override reason', 'danger'); return;
+    }
 
     const rec = DB.insert('warrantyClaims', {
       claimCode:          nextClaimCode(),
@@ -495,6 +515,7 @@ const ViewWarranty = globalThis.ViewWarranty = (() => {
       closedById:         null,
       closedDate:         null,
       attachmentNotes:    fd.get('attachmentNotes') || null,
+      overrideReason:     overrideReason || null,
       estimatedCostINR:   fd.get('estimatedCostINR') ? parseFloat(fd.get('estimatedCostINR')) : null,
     });
 
@@ -619,15 +640,15 @@ const ViewWarranty = globalThis.ViewWarranty = (() => {
     const rows = claims.map(c => {
       const raiser = c.raisedById ? Users.find(c.raisedById) : null;
       return `<tr>
-        <td>${c.claimCode}</td>
-        <td>${String(c.defectCategory || '—').replace(/_/g, ' ')}</td>
-        <td>${c.severity}</td>
-        <td>${c.status.replace(/_/g, ' ')}</td>
+        <td>${esc(c.claimCode)}</td>
+        <td>${esc(String(c.defectCategory || '—').replace(/_/g, ' '))}</td>
+        <td>${esc(c.severity)}</td>
+        <td>${esc(c.status.replace(/_/g, ' '))}</td>
         <td>${fmtDate(c.raisedDate)}</td>
-        <td>${c.assignedVendorId || '—'}</td>
+        <td>${esc(c.assignedVendorId || '—')}</td>
         <td>${c.actualRepairDate ? fmtDate(c.actualRepairDate) : '—'}</td>
         <td>${fmtINR(c.estimatedCostINR)}</td>
-        <td>${raiser ? raiser.fullName : '—'}</td>
+        <td>${esc(raiser ? raiser.fullName : '—')}</td>
       </tr>`;
     }).join('');
 
@@ -638,7 +659,7 @@ const ViewWarranty = globalThis.ViewWarranty = (() => {
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>Warranty Claim Report — ${t.tagNumber}</title>
+  <title>Warranty Claim Report — ${esc(t.tagNumber)}</title>
   <style>
     body { font-family: Arial, sans-serif; font-size: 11pt; color: #111; margin: 2cm; }
     h1   { font-size: 16pt; margin-bottom: .3rem; }
@@ -658,10 +679,10 @@ const ViewWarranty = globalThis.ViewWarranty = (() => {
 </head>
 <body>
   <h1>Warranty Claim Report</h1>
-  <h2>Transformer ${t.tagNumber} — ${t.serialNumber}</h2>
+  <h2>Transformer ${esc(t.tagNumber)} — ${esc(t.serialNumber)}</h2>
   <div class="meta">
-    <div><span class="lbl">Project</span><span class="val">${proj ? proj.projectCode : '—'}</span></div>
-    <div><span class="lbl">MVA Rating</span><span class="val">${t.mvaRating} MVA</span></div>
+    <div><span class="lbl">Project</span><span class="val">${esc(proj ? proj.projectCode : '—')}</span></div>
+    <div><span class="lbl">MVA Rating</span><span class="val">${esc(t.mvaRating)} MVA</span></div>
     <div><span class="lbl">Total Claims</span><span class="val">${claims.length}</span></div>
     <div><span class="lbl">Open Claims</span><span class="val">${openCount}</span></div>
     <div><span class="lbl">Total Claim Value</span><span class="val">${fmtINR(totalCost)}</span></div>

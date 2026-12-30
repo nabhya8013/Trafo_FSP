@@ -445,6 +445,15 @@ const ViewTPChecks = globalThis.ViewTPChecks = (() => {
       oilTransfers:           _collectOilTransfers(),
     };
 
+    if (data.oilTransfers.some(t => t.startDate && t.endDate && t.endDate < t.startDate)) {
+      toast('Storage tank fill end date cannot precede its start date.', 'error'); return;
+    }
+    const readings = [data.oilTankCapacity, data.filterMachineCapacity, data.dryAirGenCapacity,
+      data.vacuumUnloadedMbar, ...data.oilTransfers.flatMap(t => [t.capacity, t.bdv, t.ppm])];
+    if (readings.some(v => v != null && (!Number.isFinite(v) || v < 0))) {
+      toast('T&P capacities and oil readings must be finite and non-negative.', 'error'); return;
+    }
+    if (editId && Auth.refuseMove(TPC.find(editId), tx)) return;
     if (editId) {
       TPC.update(editId, data);
       toast('T&P check updated', 'success');

@@ -21,16 +21,9 @@ const ViewHotWork = globalThis.ViewHotWork = (() => {
   const STATUSES = ['DRAFT','ISSUED','ACTIVE','SUSPENDED','CLOSED','CANCELLED'];
 
   const DEFAULT_PRECAUTIONS = [
-    'Area cleared of flammable/combustible materials within 10m radius',
-    'Fire extinguisher (CO2/DCP) positioned within 5m, fully charged',
-    'Fire watch person assigned and briefed',
-    'Hot work area marked with safety tape',
-    'Adjacent transformers/oil equipment covered with fire blanket',
-    'Emergency fire response contact notified',
-    'Welding cables/hoses inspected for damage',
-    'All personnel in area wearing appropriate PPE (face shield, leather gloves, apron)',
-    'Post-work fire watch for minimum 60 minutes',
-    'First aid kit accessible',
+    'Area cleared', 'Extinguishers available', 'Fire blanket available', 'Gas test completed',
+    'Ventilation checked', 'PPE checked', 'Flammables removed', 'Drains covered',
+    'Fire watch posted', 'Communication checked', 'Emergency exit clear',
   ];
 
   /* ── helpers ─────────────────────────────────────────────────────────── */
@@ -257,7 +250,9 @@ const ViewHotWork = globalThis.ViewHotWork = (() => {
 
     const precautionCheckboxes = DEFAULT_PRECAUTIONS.map((text, i) => `
       <label class="csp-style-f5171c1066">
-        <input class="csp-style-2e09643249" type="checkbox" id="hwp-prec-${i}" />
+        <select class="form-control" id="hwp-prec-${i}" aria-label="${text}">
+          <option value="">Not checked</option><option value="OK">OK</option><option value="NOT_OK">Not OK</option>
+        </select>
         <span>${text}</span>
       </label>`).join('');
 
@@ -346,6 +341,7 @@ const ViewHotWork = globalThis.ViewHotWork = (() => {
 
   /* ── createHWP ───────────────────────────────────────────────────────── */
   function createHWP(projectId) {
+    if (!Auth.canDo('manageSafety')) { toast('Permission denied', 'danger'); return; }
     const workType    = document.getElementById('hwp-type')?.value;
     const location    = document.getElementById('hwp-location')?.value?.trim();
     const description = document.getElementById('hwp-desc')?.value?.trim();
@@ -368,9 +364,13 @@ const ViewHotWork = globalThis.ViewHotWork = (() => {
     }
 
     // Collect checked precautions
-    const checkedPrecautions = DEFAULT_PRECAUTIONS.filter((_, i) =>
-      document.getElementById(`hwp-prec-${i}`)?.checked
-    );
+    const checklist = DEFAULT_PRECAUTIONS.map((item, i) => ({
+      item, result: document.getElementById(`hwp-prec-${i}`)?.value || ''
+    }));
+    if (checklist.some(c => !['OK','NOT_OK'].includes(c.result))) {
+      toast('Review every safety checklist item', 'danger'); return;
+    }
+    const checkedPrecautions = checklist.filter(c => c.result === 'OK').map(c => c.item);
 
     const code = nextCode();
     const now  = new Date().toISOString();
@@ -390,6 +390,7 @@ const ViewHotWork = globalThis.ViewHotWork = (() => {
       validTo:                  new Date(validTo).toISOString(),
       status:                   'DRAFT',
       precautions:              checkedPrecautions,
+      safetyChecklist:          checklist,
       fireExtinguisherVerified: extVerified,
       hotWorkAreaClearRadius:   radius,
       postWorkInspectionDone:   false,
@@ -402,6 +403,18 @@ const ViewHotWork = globalThis.ViewHotWork = (() => {
       updatedAt:                now,
     });
     DB.audit(u.id, 'HotWorkPermit', rec.id, 'CREATE', null, { hwpCode: code, workType, location, validFrom, validTo });
+    // Record each failed check as an actionable punch item linked to the permit.
+    checklist.forEach((check, i) => {
+      if (check.result !== 'NOT_OK') return;
+      const item = DB.insert('punchItems', {
+        punchCode: CodeSeq.next(DB.all('punchItems'), 'punchCode', 'PL'),
+        projectId, workOrderId: woId, hotWorkPermitId: rec.id, checklistIndex: i,
+        title: 'Hot work: ' + check.item, description: 'Failed safety checklist item',
+        category: 'SAFETY', priority: 'HIGH', status: 'OPEN',
+        raisedById: u.id, raisedAt: now, createdAt: now, updatedAt: now
+      });
+      DB.audit(u.id, 'PunchList', item.id, 'CREATE', null, item);
+    });
 
     toast('Hot Work Permit created ✓', 'success');
     Modal.close();
@@ -415,7 +428,11 @@ const ViewHotWork = globalThis.ViewHotWork = (() => {
     }
     const p = DB.find('hotWorkPermits', id);
     if (!p || p.status !== 'DRAFT') { toast('Permit must be in DRAFT to issue', 'error'); return; }
-    if (Auth.created(p)) { toast('Someone other than the person who prepared this permit must issue it', 'error'); return; }
+    if (p.requestedById ? p.requestedById === Auth.currentUser()?.id : Auth.created(p)) { toast('Someone other than the person who prepared this permit must issue it', 'error'); return; }
+    if (!p.safetyChecklist?.length || p.safetyChecklist.length !== DEFAULT_PRECAUTIONS.length ||
+        p.safetyChecklist.some(c => c.result !== 'OK')) {
+      toast('All safety checks must be verified OK before issuing. Raise a new permit after resolving failed checks.', 'danger'); return;
+    }
     const u   = Auth.currentUser();
     const now = new Date().toISOString();
     DB.update('hotWorkPermits', id, { status: 'ISSUED', issuedById: u.id, updatedAt: now });
@@ -431,6 +448,10 @@ const ViewHotWork = globalThis.ViewHotWork = (() => {
     if (!p) return;
     if (p.status !== 'ISSUED' && p.status !== 'SUSPENDED') {
       toast('Permit must be ISSUED or SUSPENDED to activate', 'error'); return;
+    }
+    if (!p.safetyChecklist?.length || p.safetyChecklist.length !== DEFAULT_PRECAUTIONS.length ||
+        p.safetyChecklist.some(c => c.result !== 'OK')) {
+      toast('All safety checks must be verified OK before activation', 'danger'); return;
     }
     if (!p.fireWatcherId) { toast('Assign a fire watcher before activating', 'error'); return; }
     const nowMs = Date.now();
@@ -500,6 +521,9 @@ const ViewHotWork = globalThis.ViewHotWork = (() => {
     if (!p) return;
     const u            = Auth.currentUser();
     const now          = new Date().toISOString();
+    if (!['ACTIVE','SUSPENDED','ISSUED'].includes(p.status)) {
+      toast('Permit cannot be closed in its current state', 'danger'); return;
+    }
     const inspDone     = document.getElementById('hwp-close-inspection')?.checked || false;
     const closingNotes = document.getElementById('hwp-close-notes')?.value?.trim() || null;
 

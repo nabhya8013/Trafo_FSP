@@ -8,20 +8,20 @@
 const ViewChargingClearance = globalThis.ViewChargingClearance = (() => {
 
   const CHECKLIST_ITEMS = [
-    { key: 'tankChecksDone',       label: 'All tank checks completed and passed' },
-    { key: 'foundationChecksDone', label: 'Foundation checks completed and passed' },
-    { key: 'oilFilledVerified',    label: 'Oil filled and BDV ≥ 60 kV verified' },
-    { key: 'nitrogenRelieved',     label: 'Nitrogen pressure relieved to ambient' },
-    { key: 'bushingsInstalled',    label: 'All bushings installed and torqued' },
-    { key: 'coolerConnected',      label: 'Cooler bank connected and tested' },
-    { key: 'buchholzPrimed',       label: 'Buchholz relay primed and vented' },
-    { key: 'oltcOilFilled',        label: 'OLTC compartment oil filled and BDV OK' },
-    { key: 'earthingConnected',    label: 'HV/LV/Tank earthing connected' },
-    { key: 'relaySettingsDone',    label: 'Protection relay settings applied and tested' },
-    { key: 'ptwIssued',            label: 'Permit to Work (PTW) issued and active' },
-    { key: 'calibrationValid',     label: 'All test instruments calibration valid' },
-    { key: 'clearanceFromSafety',  label: 'Safety Officer clearance obtained' },
-    { key: 'siteIsolated',         label: 'Site isolated, exclusion zone enforced' },
+    { key: 'preCommDone',         label: 'Pre-commissioning tests completed' },
+    { key: 'relaySettingsDone',   label: 'Relay tests completed' },
+    { key: 'protectionDone',      label: 'Protection settings verified' },
+    { key: 'checklistDone',       label: 'Commissioning checklist finalised' },
+    { key: 'earthingConnected',   label: 'Earthing verified' },
+    { key: 'fireProtectionReady', label: 'Fire protection ready' },
+    { key: 'oilFilledVerified',   label: 'Oil filling and oil quality verified' },
+    { key: 'buchholzPrimed',      label: 'Buchholz / PRV verified' },
+    { key: 'coolerConnected',     label: 'Cooling system verified' },
+    { key: 'oltcOilFilled',       label: 'OLTC verified' },
+    { key: 'scadaReady',          label: 'SCADA verified' },
+    { key: 'ptwIssued',           label: 'Permit to Work active' },
+    { key: 'siteIsolated',        label: 'Area clearance verified' },
+    { key: 'signaturesVerified',  label: 'Required signatures verified' },
   ];
 
   const STATUS_MAP = {
@@ -50,14 +50,15 @@ const ViewChargingClearance = globalThis.ViewChargingClearance = (() => {
     find(id)          { return DB.find('chargingClearances', id); },
     byTransformer(tid){ return DB.filter('chargingClearances', c => c.transformerId === tid); },
     byWorkOrder(woid) { return DB.filter('chargingClearances', c => c.workOrderId === woid); },
-    create(data, actor){ const r = DB.insert('chargingClearances', { ...data, createdAt: new Date().toISOString() }); DB.audit(actor,'ChargingClearance',r.id,'CREATE',null,r); return r; },
+    create(data, actor){ const r = DB.insert('chargingClearances', { ...data, createdById: actor, createdAt: new Date().toISOString() }); DB.audit(actor,'ChargingClearance',r.id,'CREATE',null,r); return r; },
     update(id,patch,actor){ const p=DB.find('chargingClearances',id); const r=DB.update('chargingClearances',id,patch); DB.audit(actor,'ChargingClearance',id,'UPDATE',p,r); return r; },
     delete(id,actor){ const p=DB.find('chargingClearances',id); if (!_deleteAllowed(p)) return null; DB.audit(actor,'ChargingClearance',id,'DELETE',p,null); return DB.delete('chargingClearances',id); },
     issue(id,actor){
       if (!_canIssue()) { toast('Only Admin or Safety Officer can issue a charging clearance.', 'error'); return null; }
       const c = DB.find('chargingClearances', id);
-      if (Auth.created(c)) { toast('Someone other than the person who prepared this clearance must issue it.', 'error'); return null; }
-      const allPassed = CHECKLIST_ITEMS.every(item => c[item.key]);
+      if (!c || !['DRAFT', 'PENDING'].includes(c.status)) { toast('Only draft or pending clearances can be issued.', 'error'); return null; }
+      if (c.createdById ? c.createdById === actor : Auth.created(c)) { toast('Someone other than the person who prepared this clearance must issue it.', 'error'); return null; }
+      const allPassed = CHECKLIST_ITEMS.every(item => c[item.key] === true);
       if (!allPassed) { toast('All checklist items must be checked before issuing clearance.', 'error'); return null; }
       const patch = { status: 'ISSUED', issuedAt: new Date().toISOString(), issuedBy: actor };
       const r = DB.update('chargingClearances', id, patch);
@@ -69,6 +70,7 @@ const ViewChargingClearance = globalThis.ViewChargingClearance = (() => {
     revoke(id,reason,actor){
       if (!_canIssue()) { toast('Only Admin or Safety Officer can revoke a charging clearance.', 'error'); return null; }
       const p = DB.find('chargingClearances',id);
+      if (!p || p.status !== 'ISSUED' || !reason?.trim()) { toast('Only issued clearances can be revoked with a reason.', 'error'); return null; }
       const r = DB.update('chargingClearances',id,{ status:'REVOKED', revokedAt:new Date().toISOString(), revokeReason:reason, revokedBy:actor });
       DB.audit(actor,'ChargingClearance',id,'REVOKE',p,r);
       return r;
@@ -225,7 +227,7 @@ const ViewChargingClearance = globalThis.ViewChargingClearance = (() => {
         <div class="page-actions">
           ${!_isFinal(c) ? `
             <button class="btn btn-secondary" data-csp-onclick="${sealDelegatedAction`ViewChargingClearance.openEdit('${id}')`}">Edit</button>` : ''}
-          ${!_isFinal(c) && _canIssue() && !Auth.created(c) ? `
+          ${!_isFinal(c) && _canIssue() && !(c.createdById ? c.createdById === Auth.currentUser()?.id : Auth.created(c)) ? `
             <button class="btn btn-primary ${allPassed?'':'btn-disabled'}"
               data-csp-onclick="${sealDelegatedAction`ViewChargingClearance.issueNow('${id}')`}"
               ${allPassed?'':'disabled title="All checklist items must pass first"'}>
@@ -339,7 +341,7 @@ const ViewChargingClearance = globalThis.ViewChargingClearance = (() => {
 
   function openEdit(id) {
     const c = ChargingClearances.find(id);
-    if (!c) return;
+    if (!c || _isFinal(c)) return;
     openAdd(c.transformerId);
     setTimeout(() => {
       ['clearanceNumber','transformerId','workOrderId','status','notes'].forEach(f => {
@@ -362,7 +364,9 @@ const ViewChargingClearance = globalThis.ViewChargingClearance = (() => {
   function save(e) {
     e.preventDefault();
     const editId = document.getElementById('cc-form')?.dataset?.editId;
-    const actor  = Auth.currentUser()?.id || 'system';
+    const actor  = Auth.currentUser()?.id;
+    const existing = editId ? ChargingClearances.find(editId) : null;
+    if (!actor || (editId && (!existing || _isFinal(existing)))) { toast('This clearance cannot be edited.', 'error'); return; }
 
     const checklistData = {};
     CHECKLIST_ITEMS.forEach(item => {
@@ -378,10 +382,18 @@ const ViewChargingClearance = globalThis.ViewChargingClearance = (() => {
       ...checklistData,
     };
 
-    const { valid, errors } = Validate.check(data, { transformerId: [Validate.required('Transformer')] });
+    if (!['DRAFT', 'PENDING'].includes(data.status)) { toast('Use the issue action to issue a clearance.', 'error'); return; }
+    if (existing && Auth.refuseMove(existing, data.transformerId)) return;
+    if (data.workOrderId && WorkOrders.find(data.workOrderId)?.transformerId !== data.transformerId) { toast('Work order must belong to the selected transformer.', 'error'); return; }
+    const { valid, errors } = Validate.check(data, { transformerId: [Validate.required('Transformer')], clearanceNumber: [Validate.required('Clearance Number')] });
     if (!valid) { Validate.showErrors(errors, document.getElementById('cc-form')); return; }
 
-    if (editId) { ChargingClearances.update(editId, data, actor); toast('Clearance updated.', 'success'); }
+    if (editId) {
+      // Avoid adding absent checklist fields to older records during a colleague's edit.
+      const patch = Object.fromEntries(Object.entries(data).filter(([key, value]) =>
+        value !== existing[key] && !(existing[key] == null && (value === '' || value === false || value === null))));
+      ChargingClearances.update(editId, patch, actor); toast('Clearance updated.', 'success');
+    }
     else        { ChargingClearances.create(data, actor);          toast('Clearance saved.',   'success'); }
 
     Modal.close();

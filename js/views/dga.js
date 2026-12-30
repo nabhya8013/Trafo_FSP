@@ -520,10 +520,10 @@ const ViewDGA = globalThis.ViewDGA = (() => {
           <div class="form-group"></div>
         </div>
         <div class="form-row">
-          <div class="form-group"><label for="dga-lab-39">Laboratory Name</label><input name="lab" value="${r.lab||''}" id="dga-lab-39"></div>
-          <div class="form-group"><label for="dga-labReportNo-40">Lab Report No.</label><input class="csp-style-72126da263" name="labReportNo" value="${r.labReportNo||''}" id="dga-labReportNo-40"></div>
+          <div class="form-group"><label for="dga-lab-39">Laboratory Name</label><input name="lab" value="${esc(r.lab||'')}" id="dga-lab-39"></div>
+          <div class="form-group"><label for="dga-labReportNo-40">Lab Report No.</label><input class="csp-style-72126da263" name="labReportNo" value="${esc(r.labReportNo||'')}" id="dga-labReportNo-40"></div>
         </div>
-        <div class="form-group"><label for="dga-sampledByName-41">Sampled By (Name)</label><input name="sampledByName" value="${r.sampledByName||''}" id="dga-sampledByName-41"></div>
+        <div class="form-group"><label for="dga-sampledByName-41">Sampled By (Name)</label><input name="sampledByName" value="${esc(r.sampledByName||'')}" id="dga-sampledByName-41"></div>
         <div class="form-group"><label for="dga-notes-42">Notes / Observations</label><textarea name="notes" rows="2" id="dga-notes-42">${esc(r.notes||'')}</textarea></div>
         <div class="form-actions">
           <button type="button" class="btn btn-secondary" data-csp-onclick="${sealDelegatedAction`Modal.close()`}">Cancel</button>
@@ -569,10 +569,12 @@ const ViewDGA = globalThis.ViewDGA = (() => {
   function deleteReading(readingId) {
     const r = DGAReadings.all().find(x => x.id === readingId);
     if (!r) return;
+    if (!Auth.can(['ADMIN']) || Auth.refuseDelete(r)) { toast('Not permitted', 'error'); return; }
     const t = Transformers.find(r.transformerId);
     Modal.confirmDanger('Delete DGA Reading',
       `Delete the DGA sample from ${fmtDate(r.sampledAt)} for ${t?.tagNumber ?? 'transformer'} (TDCG ${r.tdcg} ppm)? This cannot be undone.`,
       () => {
+        if (!Auth.can(['ADMIN']) || Auth.refuseDelete(r)) return;
         DB.audit(Auth.currentUser().id, 'DGAReading', readingId, 'DELETE', r, null);
         DB.delete('dgaReadings', readingId);
         toast('DGA reading deleted', 'success');

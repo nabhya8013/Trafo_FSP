@@ -822,7 +822,7 @@ const ViewProjects = globalThis.ViewProjects = (() => {
         <div class="form-row csp-style-cb7c5c70a2">
           <div class="form-group">
             <label for="projects-projectCode-1">Project Code <span class="csp-style-11cc782e61">*</span></label>
-            <input class="csp-style-72126da263" name="projectCode" required value="${v.projectCode || ''}"
+            <input class="csp-style-72126da263" name="projectCode" required value="${esc(v.projectCode || '')}"
               placeholder="PRJ-2025-001" id="projects-projectCode-1">
           </div>
           <div class="form-group">
@@ -840,7 +840,7 @@ const ViewProjects = globalThis.ViewProjects = (() => {
         </div>
         <div class="form-group">
           <label for="projects-title-4">Project Title <span class="csp-style-11cc782e61">*</span></label>
-          <input name="title" required value="${v.title || ''}"
+          <input name="title" required value="${esc(v.title || '')}"
             placeholder="e.g. Nashik 220kV Substation Transformer Commissioning" id="projects-title-4">
         </div>
         <div class="form-group">
@@ -856,7 +856,7 @@ const ViewProjects = globalThis.ViewProjects = (() => {
           </div>
           <div class="form-group">
             <label for="projects-clientContactPerson-7">Client Contact Person</label>
-            <input name="clientContactPerson" value="${v.clientContactPerson || ''}" placeholder="Name &amp; designation" id="projects-clientContactPerson-7">
+            <input name="clientContactPerson" value="${esc(v.clientContactPerson || '')}" placeholder="Name &amp; designation" id="projects-clientContactPerson-7">
           </div>
         </div>
         <div class="form-row">
@@ -874,7 +874,7 @@ const ViewProjects = globalThis.ViewProjects = (() => {
         <div class="form-row csp-style-93132b66c3">
           <div class="form-group">
             <label for="projects-stateCode-10">State Code</label>
-            <input class="csp-style-a484feb8c4" name="stateCode" maxlength="3" value="${v.stateCode || ''}" placeholder="MH"
+            <input class="csp-style-a484feb8c4" name="stateCode" maxlength="3" value="${esc(v.stateCode || '')}" placeholder="MH"
               id="projects-stateCode-10">
           </div>
           <div class="form-group">
@@ -885,7 +885,7 @@ const ViewProjects = globalThis.ViewProjects = (() => {
           </div>
           <div class="form-group">
             <label for="projects-siteAddress-12">Site Address</label>
-            <input name="siteAddress" value="${v.siteAddress || ''}" placeholder="Village, Taluka, District" id="projects-siteAddress-12">
+            <input name="siteAddress" value="${esc(v.siteAddress || '')}" placeholder="Village, Taluka, District" id="projects-siteAddress-12">
           </div>
         </div>
         <div class="form-row">
@@ -925,11 +925,11 @@ const ViewProjects = globalThis.ViewProjects = (() => {
         <div class="form-row csp-style-cb7c5c70a2">
           <div class="form-group">
             <label for="projects-contractNumber-19">Contract Number</label>
-            <input class="csp-style-72126da263" name="contractNumber" value="${v.contractNumber || ''}" placeholder="CNT-2025-001" id="projects-contractNumber-19">
+            <input class="csp-style-72126da263" name="contractNumber" value="${esc(v.contractNumber || '')}" placeholder="CNT-2025-001" id="projects-contractNumber-19">
           </div>
           <div class="form-group">
             <label for="projects-sapProjectId-20">SAP Project ID</label>
-            <input class="csp-style-72126da263" name="sapProjectId" value="${v.sapProjectId || ''}" placeholder="SAP-PROJ-001" id="projects-sapProjectId-20">
+            <input class="csp-style-72126da263" name="sapProjectId" value="${esc(v.sapProjectId || '')}" placeholder="SAP-PROJ-001" id="projects-sapProjectId-20">
           </div>
           <div class="form-group">
             <label for="projects-budget-21">Budget (₹ Lakhs)</label>

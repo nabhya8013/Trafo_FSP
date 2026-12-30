@@ -11,7 +11,7 @@ const ViewAudit = globalThis.ViewAudit = (() => {
       return;
     }
 
-    const entities = [...new Set(AuditTrail.all().map(a => a.entityType))].sort();
+    const entities = [...new Set(AuditTrail.all().map(a => a.entityType).filter(Boolean))].sort();
 
     renderMain(`
       <div class="page-header">
@@ -27,13 +27,14 @@ const ViewAudit = globalThis.ViewAudit = (() => {
         <input type="search" id="audit-search" placeholder="Search entity type…" data-csp-oninput="${sealDelegatedAction`ViewAudit.applyFilter()`}">
         <select id="audit-entity" data-csp-onchange="${sealDelegatedAction`ViewAudit.applyFilter()`}">
           <option value="">All Entities</option>
-          ${entities.map(e => `<option>${e}</option>`).join('')}
+          ${entities.map(e => `<option value="${esc(e)}">${esc(e)}</option>`).join('')}
         </select>
         <select id="audit-action" data-csp-onchange="${sealDelegatedAction`ViewAudit.applyFilter()`}">
           <option value="">All Actions</option>
-          ${[...new Set(['CREATE','UPDATE','DELETE', ...AuditTrail.all().map(x => x.action)])].sort().map(a => `<option>${a}</option>`).join('')}
+          ${[...new Set(['CREATE','UPDATE','DELETE', ...AuditTrail.all().map(x => x.action)])].sort().map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('')}
         </select>
       </div>
+      <p class="page-sub"><span id="audit-count"></span> records</p>
       <div class="table-wrap">
         <table>
           <thead><tr>
@@ -46,15 +47,22 @@ const ViewAudit = globalThis.ViewAudit = (() => {
     applyFilter();
   }
 
-  function applyFilter() {
+  function filtered() {
     const q  = (document.getElementById('audit-search')?.value || '').toLowerCase();
     const et = document.getElementById('audit-entity')?.value || '';
     const ac = document.getElementById('audit-action')?.value || '';
     let list = AuditTrail.all();
-    if (q)  list = list.filter(a => a.entityType.toLowerCase().includes(q));
+    if (q)  list = list.filter(a => String(a.entityType || '').toLowerCase().includes(q));
     if (et) list = list.filter(a => a.entityType === et);
     if (ac) list = list.filter(a => a.action === ac);
+    return list;
+  }
+
+  function applyFilter() {
+    const list = filtered();
     renderTable(list);
+    const count = document.getElementById('audit-count');
+    if (count) count.textContent = String(list.length);
   }
 
   function renderTable(list) {
@@ -74,7 +82,7 @@ const ViewAudit = globalThis.ViewAudit = (() => {
       return `<tr>
         <td class="text-sm text-gray-500 csp-style-86abdab991">${fmtDateTime(a.occurredAt)}</td>
         <td class="text-sm">${esc(actor ? actor.fullName : String(a.actorId || '').slice(0,8)+'…')}</td>
-        <td>${badge(a.action)}</td>
+        <td>${['CREATE','UPDATE','DELETE'].includes(a.action) ? badge(a.action) : esc(a.action)}</td>
         <td class="text-sm font-medium">${esc(a.entityType)}</td>
         <td class="text-xs text-gray-400 csp-style-72126da263">${esc(String(a.entityId || '').slice(0,12))}…</td>
         <td>${detail}</td>
@@ -83,15 +91,15 @@ const ViewAudit = globalThis.ViewAudit = (() => {
   }
 
   function exportCSV() {
-    const list = AuditTrail.all();
-    const headers = ['occurredAt','action','entityType','entityId','actorId'];
-    const rows = list.map(a => headers.map(h => `"${(a[h]||'').toString().replace(/"/g,'""')}"`).join(','));
-    const csv  = [headers.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type:'text/csv' });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
-    a.href = url; a.download = 'audit-trail.csv'; a.click();
-    URL.revokeObjectURL(url);
+    if (!Auth.canDo('viewAudit')) return;
+    const list = filtered();
+    if (!window.confirm(`Export ${list.length} audit records?`)) return;
+    const rows = list.map(a => ({
+      occurredAt: a.occurredAt, action: a.action, entityType: a.entityType,
+      entityId: a.entityId, actorId: a.actorId,
+      actorName: Users.find(a.actorId)?.fullName || ''
+    }));
+    ExportUtils.csv(rows, ['occurredAt','action','entityType','entityId','actorId','actorName'], 'audit-trail.csv');
   }
 
   return { render, applyFilter, exportCSV };

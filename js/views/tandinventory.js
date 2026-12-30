@@ -397,6 +397,15 @@ const ViewTandPInventory = globalThis.ViewTandPInventory = (() => {
       status: [Validate.required('Status')],
     });
     if (!valid) { Validate.showErrors(errors, document.getElementById('tp-form')); return; }
+    if (data.lastCalibratedDate && data.calibrationExpiryDate && data.calibrationExpiryDate < data.lastCalibratedDate) {
+      toast('Calibration due date cannot precede the last calibration.', 'error'); return;
+    }
+    if (data.itemCode && !/^[A-Za-z0-9][A-Za-z0-9/_-]{1,49}$/.test(data.itemCode)) {
+      toast('Item code must contain 2–50 letters, numbers, /, _ or -.', 'error'); return;
+    }
+    if (data.itemCode && TandPItems.all().some(i => i.id !== editId && String(i.itemCode || '').toLowerCase() === data.itemCode.toLowerCase())) {
+      toast('Item code already exists.', 'error'); return;
+    }
     if (data.requiresCalibration && !data.calibrationExpiryDate) { toast('Calibration expiry date is required for instruments that require calibration.', 'error'); return; }
 
     if (editId) { TandPItems.update(editId, data, actor); toast('Item updated.', 'success'); }

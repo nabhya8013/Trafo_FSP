@@ -13,7 +13,8 @@
 
 const ViewOilLog = globalThis.ViewOilLog = (() => {
 
-  const ENTRY_TYPES = ['OIL_RECEIPT', 'SAMPLE', 'FILTRATION', 'TOP_UP', 'DRAIN', 'REPLACEMENT'];
+  const ENTRY_TYPES = ['OIL_RECEIPT', 'SAMPLE', 'FILTRATION', 'TOP_UP', 'DRAIN', 'REPLACEMENT',
+    'DEGASSING', 'DEHYDRATION', 'RECONDITIONING', 'REGENERATION', 'HOT_OIL_CIRCULATION'];
 
   const ENTRY_ICONS = {
     OIL_RECEIPT: '🚛',
@@ -22,6 +23,8 @@ const ViewOilLog = globalThis.ViewOilLog = (() => {
     TOP_UP:      '⬆️',
     DRAIN:       '⬇️',
     REPLACEMENT: '🔃',
+    DEGASSING: '🔄', DEHYDRATION: '🔄', RECONDITIONING: '🔄',
+    REGENERATION: '🔄', HOT_OIL_CIRCULATION: '🔄',
   };
 
   const CEA_COLORS = {
@@ -466,12 +469,7 @@ const ViewOilLog = globalThis.ViewOilLog = (() => {
           <div class="form-row">
             <div class="form-group">
               <label for="oillog-ceaAcceptance-12">CEA Acceptance</label>
-              <select name="ceaAcceptance" id="oillog-ceaAcceptance-12">
-                <option value="">— Not assessed —</option>
-                <option value="ACCEPTED">✅ ACCEPTED</option>
-                <option value="CONDITIONAL">⚠️ CONDITIONAL</option>
-                <option value="REJECTED">❌ REJECTED</option>
-              </select>
+              <input name="ceaAcceptance" id="oillog-ceaAcceptance-12" readonly value="Calculated on save">
             </div>
             <div class="form-group">
               <label for="oillog-labReference-13">Lab Reference No.</label>
@@ -482,6 +480,10 @@ const ViewOilLog = globalThis.ViewOilLog = (() => {
             <label for="oillog-photoRef-14">Photo Record Reference</label>
             <input name="photoRef" placeholder="Photo IDs — manual readings are photographed for record (R1 review)" id="oillog-photoRef-14">
           </div>
+          <div class="form-group"><label for="ol-receipt-file">Photo or lab report</label>
+            <input id="ol-receipt-file" name="receiptFile" type="file" accept=".pdf,.jpg,.jpeg,.png,.xlsx"></div>
+          <div class="form-group"><label for="ol-receipt-shots">BDV shots (kV, comma separated)</label>
+            <input id="ol-receipt-shots" name="receiptBdvShots"></div>
         </div>
 
         <!-- Sample fields (SAMPLE only) -->
@@ -568,6 +570,12 @@ const ViewOilLog = globalThis.ViewOilLog = (() => {
             <input name="volumeLitres" type="number" step="any" min="0" placeholder="e.g. 500" id="oillog-volumeLitres-29">
           </div>
         </div>
+        <div id="ol-operation-fields" class="hidden">
+          <div class="form-group"><label for="ol-plant">Treatment plant / equipment</label>
+            <input id="ol-plant" name="plantReference"></div>
+          <div class="form-group"><label for="ol-operation-temp">Oil temperature (°C)</label>
+            <input id="ol-operation-temp" name="oilTemperatureC" type="number" step="any"></div>
+        </div>
 
         <div class="form-group">
           <label for="oillog-workOrderId-30">Work Order (optional)</label>
@@ -607,24 +615,63 @@ const ViewOilLog = globalThis.ViewOilLog = (() => {
 
     const isReceipt = type === 'OIL_RECEIPT';
     const isSample  = type === 'SAMPLE';
-    const isVolume  = ['FILTRATION', 'TOP_UP', 'DRAIN', 'REPLACEMENT'].includes(type);
+    const isVolume  = !isSample && !isReceipt && ENTRY_TYPES.includes(type);
+    const operationFields = document.getElementById('ol-operation-fields');
 
     if (receiptFields) receiptFields.classList.toggle('hidden', !isReceipt);
     if (sampleFields)  sampleFields.classList.toggle('hidden', !isSample);
     if (volumeField)   volumeField.classList.toggle('hidden', !isVolume);
+    if (operationFields) operationFields.classList.toggle('hidden', !isVolume);
+    for (const [section, active] of [[receiptFields,isReceipt],[sampleFields,isSample],
+      [volumeField,isVolume],[operationFields,isVolume]]) {
+      section?.querySelectorAll('input, select, textarea').forEach(el => { el.disabled = !active; });
+    }
   }
 
   /* ── Create entry ─────────────────────────────────────────────────────── */
-  function createEntry(transformerId, fd) {
+  async function createEntry(transformerId, fd) {
     if (!Auth.canDo('manageOilOps')) { toast('Not permitted', 'danger'); return; }
     const u         = Auth.currentUser();
     const entryType = fd.get('entryType');
 
     const isReceipt = entryType === 'OIL_RECEIPT';
     const isSample  = entryType === 'SAMPLE';
-    const isVolume  = ['OIL_RECEIPT', 'FILTRATION', 'TOP_UP', 'DRAIN', 'REPLACEMENT'].includes(entryType);
+    if (!ENTRY_TYPES.includes(entryType) || !Transformers.find(transformerId)) {
+      toast('Select a valid oil entry type and transformer', 'danger'); return;
+    }
+    const isVolume = entryType !== 'SAMPLE';
 
     const n = (key) => { const v = fd.get(key); return v && v.trim() !== '' ? parseFloat(v) : null; };
+
+    const shotsText = isReceipt ? fd.get('receiptBdvShots') : null;
+    let shots = null;
+    if (shotsText) {
+      shots = shotsText.split(',').map(v => v.trim() ? Number(v) : NaN);
+      if (shots.some(v => !Number.isFinite(v) || v < 0 || v > 100)) {
+        toast('Enter BDV shots from 0 to 100 kV', 'danger'); return;
+      }
+    }
+    const bdv = shots ? shots.reduce((a,b) => a+b,0) / shots.length : n('preDrainBdvKv');
+    const water = n('preDrainMoisturePpm'), acid = n('rcptAcidityMgKoh');
+    const ift = n('rcptIfTension'), tan = n('rcptTanDelta');
+    if (isReceipt && ((bdv != null && (bdv < 0 || bdv > 100)) ||
+        (water != null && (water < 0 || water > 500)) || (acid != null && (acid < 0 || acid > 1)) ||
+        (ift != null && (ift < 0 || ift > 60)) || (tan != null && (tan < 0 || tan > 1)))) {
+      toast('Check receipt measurement ranges and units', 'danger'); return;
+    }
+    const receiptAssessment = fd.get('leakageCheck') === 'FAIL' ||
+      (bdv != null && bdv < 60) || (water != null && water > 20) ||
+      (acid != null && acid > 0.1) || (ift != null && ift < 25) || (tan != null && tan > 0.01)
+      ? 'CONDITIONAL' : bdv == null || water == null || fd.get('leakageCheck') !== 'PASS' ? null : 'ACCEPTED';
+    const file = isReceipt ? fd.get('receiptFile') : null;
+    let attachment = null;
+    if (file?.size) {
+      if (!['image/jpeg','image/png','application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'].includes(file.type)) {
+        toast('Select a PDF, JPEG, PNG or XLSX file', 'danger'); return;
+      }
+      try { attachment = await Attachments.read(file); }
+      catch (error) { toast(error.message || 'Unable to read attachment', 'danger'); return; }
+    }
 
     const rec = DB.insert('oilLog', {
       transformerId,
@@ -654,12 +701,17 @@ const ViewOilLog = globalThis.ViewOilLog = (() => {
       arrivalDatetime:    isReceipt && fd.get('arrivalDatetime') ? new Date(fd.get('arrivalDatetime')).toISOString() : null,
       drumsTankersCount:  isReceipt ? n('drumsTankersCount')              : null,
       leakageCheck:       isReceipt ? (fd.get('leakageCheck') || null)    : null,
-      preDrainBdvKv:      isReceipt ? n('preDrainBdvKv')                  : null,
+      preDrainBdvKv: isReceipt ? bdv : null,
+      receiptBdvShots: shots,
+      receiptAttachment: attachment ? attachment.dataUrl : null,
+      receiptAttachmentName: attachment ? attachment.name : null,
+      plantReference: !isReceipt && !isSample ? fd.get('plantReference') || null : null,
+      oilTemperatureC: !isReceipt && !isSample ? n('oilTemperatureC') : null,
       preDrainMoisturePpm:isReceipt ? n('preDrainMoisturePpm')            : null,
       rcptAcidityMgKoh:   isReceipt ? n('rcptAcidityMgKoh')               : null,
       rcptIfTension:      isReceipt ? n('rcptIfTension')                  : null,
       rcptTanDelta:       isReceipt ? n('rcptTanDelta')                   : null,
-      ceaAcceptance:      isReceipt ? (fd.get('ceaAcceptance') || null)   : null,
+      ceaAcceptance:      isReceipt ? receiptAssessment : null,
       photoRef:           isReceipt ? (fd.get('photoRef') || null)        : null,   // R1 review
     });
 
@@ -699,8 +751,11 @@ const ViewOilLog = globalThis.ViewOilLog = (() => {
     const all = DB.filter('oilLog', e => e.transformerId === transformerId)
       .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
     if (!all.length) { toast('No oil entries to export', 'warning'); return; }
-    const headers = ['recordedAt','entryType','dielectricStrengthKV','moisturePpm','acidityMgKOHg',
-                     'colorIndex','ifTC','temperatureC','volumeLitres','batchNumber','notes'];
+    const headers = ['recordedAt','entryType','bdvKv','moisturePpm','acidityMgKoh',
+      'interfacialTension','dielectricStrengthKv','colorAstm','volumeLitres','labReference',
+      'receptionMethod','vehicleNumber','arrivalDatetime','drumsTankersCount','leakageCheck',
+      'preDrainBdvKv','preDrainMoisturePpm','rcptAcidityMgKoh','rcptIfTension','rcptTanDelta',
+      'ceaAcceptance','photoRef','plantReference','oilTemperatureC','workOrderId','operatorId','notes'];
     ExportUtils.csv(all, headers, `oillog_${t?.tagNumber || transformerId}.csv`);
     toast('CSV exported', 'success');
   }

@@ -71,7 +71,14 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
   function _warrantyDate(commissDate, months) {
     if (!commissDate || !months) return null;
     const d = new Date(commissDate);
-    d.setMonth(d.getMonth() + Number(months));
+    const count = Number(months);
+    if (!Number.isFinite(d.getTime()) || !Number.isInteger(count) || count < 1) return null;
+    const day = d.getUTCDate();
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() + count);
+    const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+    d.setUTCDate(Math.min(day, last));
+    if (!Number.isFinite(d.getTime())) return null;
     return d.toISOString().slice(0, 10);
   }
 
@@ -267,8 +274,17 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
         </div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label for="pcl-ce-witness">Customer Witness</label><input type="text" id="pcl-ce-witness" value="${rec?.customerWitness||''}" /></div>
-        <div class="form-group"><label for="pcl-ce-oem">OEM Representative</label><input type="text" id="pcl-ce-oem" value="${rec?.oemRepresentative||''}" /></div>
+        <div class="form-group"><label for="pcl-ce-witness">Customer Witness</label><input type="text" id="pcl-ce-witness" value="${esc(rec?.customerWitness||'')}" /></div>
+        <div class="form-group"><label for="pcl-ce-oem">OEM Representative</label><input type="text" id="pcl-ce-oem" value="${esc(rec?.oemRepresentative||'')}" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label for="pcl-ce-result">Energisation sub-result</label>
+          <select id="pcl-ce-result"><option value="">Pending</option>
+            <option value="PASS" ${rec?.energisationSubResult==='PASS'?'selected':''}>Pass</option>
+            <option value="FAIL" ${rec?.energisationSubResult==='FAIL'?'selected':''}>Fail</option>
+          </select></div>
+        <div class="form-group"><label for="pcl-ce-tap">Tap position at energisation</label><input type="number" step="1" id="pcl-ce-tap" value="${rec?.energisationTapPosition??''}" /></div>
+        <div class="form-group"><label for="pcl-ce-inrush">Inrush current (× rated)</label><input type="number" min="0" step="any" id="pcl-ce-inrush" value="${rec?.inrushCurrentRatio??''}" /></div>
       </div>
       <div class="form-row">
         <div class="form-group"><label for="pcl-noise">Noise Level</label>
@@ -294,6 +310,7 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
         <div class="form-group"><label for="pcl-amb-temp">Ambient Temp °C</label><input type="number" id="pcl-amb-temp" value="${rec?.ambientTempC??''}" step="0.1" /></div>
       </div>
       <div class="form-row">
+        <div class="form-group"><label for="pcl-load-pct">Load (%)</label><input type="number" min="0" max="150" step="any" id="pcl-load-pct" value="${rec?.loadPct??''}" /></div>
         <div class="form-group"><label for="pcl-load-mva">Load at time of reading (MVA)</label><input type="number" id="pcl-load-mva" value="${rec?.loadMVA??''}" step="0.1" /></div>
         <div class="form-group"><label for="pcl-load-mw">Load (MW)</label><input type="number" id="pcl-load-mw" value="${rec?.loadMW??''}" step="0.1" /></div>
         <div class="form-group"><label for="pcl-temp-interval">Reading Interval</label>
@@ -338,10 +355,10 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
       <div class="form-row">
         <div class="form-group"><label for="pcl-dga-co2">CO2 (ppm)</label><input type="number" id="pcl-dga-co2" value="${rec?.dgaCO2??''}" step="0.1" /></div>
         <div class="form-group"><label for="pcl-dga-tdcg">TDCG (ppm, calculated)</label><input type="number" id="pcl-dga-tdcg" value="${rec?.dgaTDCG??''}" readonly /></div>
-        <div class="form-group"><label for="pcl-dga-lab">Lab Name</label><input type="text" id="pcl-dga-lab" value="${rec?.dgaLabName||''}" /></div>
+        <div class="form-group"><label for="pcl-dga-lab">Lab Name</label><input type="text" id="pcl-dga-lab" value="${esc(rec?.dgaLabName||'')}" /></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label for="pcl-dga-report-no">Lab Report Number</label><input type="text" id="pcl-dga-report-no" value="${rec?.dgaLabReportNo||''}" /></div>
+        <div class="form-group"><label for="pcl-dga-report-no">Lab Report Number</label><input type="text" id="pcl-dga-report-no" value="${esc(rec?.dgaLabReportNo||'')}" /></div>
         <div class="form-group"><label for="pcl-dga-review">OEM Review Status</label>
           <select id="pcl-dga-review">
             <option value="">Pending</option>
@@ -427,27 +444,24 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
     }[v];
     if (show) {
       const el = document.getElementById(`pcl-sec-${show}`);
-      if (el) el.style.display = '';
+      if (el) el.style.display = 'block';
     }
     // warranty: wire up auto-compute
     if (v === 'WARRANTY_MILESTONE') {
-      setTimeout(() => {
-        const mEl = document.getElementById('pcl-wm-months');
-        const sEl = document.getElementById('pcl-wm-start');
-        const eEl = document.getElementById('pcl-wm-expiry');
-        if (mEl && sEl && eEl) {
-          const compute = () => {
-            const d = _warrantyDate(sEl.value, mEl.value);
-            if (d) eEl.value = d;
-          };
-          mEl.addEventListener('change', compute);
-          sEl.addEventListener('change', compute);
-        }
-      }, 50);
+      const mEl = document.getElementById('pcl-wm-months');
+      const sEl = document.getElementById('pcl-wm-start');
+      const eEl = document.getElementById('pcl-wm-expiry');
+      if (mEl && sEl && eEl) {
+        const compute = () => { eEl.value = _warrantyDate(sEl.value, mEl.value) || ''; };
+        mEl.oninput = mEl.onchange = compute;
+        sEl.oninput = sEl.onchange = compute;
+        compute();
+      }
     }
   }
 
   function openAdd(transformerId) {
+    if (!Auth.canDo('addTestRecord')) { toast('Not permitted', 'error'); return; }
     Modal.open('New Post-Commissioning Entry', _formHtml(transformerId, null), 'lg');
     _onTypeChange('');
 
@@ -467,6 +481,7 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
   }
 
   function openEdit(id) {
+    if (!Auth.canDo('addTestRecord')) { toast('Not permitted', 'error'); return; }
     if (_lockedDga(id)) return;
     const rec = PCL.find(id);
     if (!rec) return;
@@ -503,6 +518,8 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
   }
 
   function _save(editId) {
+    if (!Auth.canDo('addTestRecord') || (editId && _lockedDga(editId))) return;
+    if (editId && Auth.refuseDelete(PCL.find(editId))) return;
     const tx   = _v('pcl-tx');
     const type = _v('pcl-type');
     const dt   = _v('pcl-dt');
@@ -516,6 +533,26 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
       if (hrs != null && hrs < 24 && !window.confirm('Transformer should be energised for at least 24 hours before loading. Save anyway?')) return;
     }
 
+    const oil = _n('pcl-oil-temp'), winding = _n('pcl-wdg-temp'), ambient = _n('pcl-amb-temp');
+    const loadPct = _n('pcl-load-pct');
+    if (type === 'OTI_WTI_READING') {
+      const mva = _n('pcl-load-mva');
+      if ([oil, winding, ambient, loadPct, mva].some(v => v != null && !Number.isFinite(v)) ||
+          (loadPct != null && (loadPct < 0 || loadPct > 150)) || (mva ?? 0) < 0) {
+        toast('Enter valid temperature and load values', 'error'); return;
+      }
+      if ((winding != null && oil != null && winding < oil) ||
+          (oil != null && ambient != null && oil < ambient - 5)) {
+        if (!window.confirm('Temperatures are inconsistent. Save this reading anyway?')) return;
+      }
+    }
+    if (type === 'COMMISSIONING_EVENT') {
+      const voltage = _n('pcl-ce-voltage'), inrush = _n('pcl-ce-inrush'), tap = _n('pcl-ce-tap');
+      if ([voltage, inrush].some(v => v != null && (!Number.isFinite(v) || v < 0)) ||
+          (tap != null && !Number.isInteger(tap))) {
+        toast('Enter non-negative voltage and inrush and an integer tap position', 'error'); return;
+      }
+    }
     const data = {
       transformerId:             tx,
       logType:                   type,
@@ -523,6 +560,11 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
       recordedBy:                _v('pcl-by'),
       status:                    _v('pcl-status') || 'PENDING',
       // Commissioning event
+      energisationSubResult: type === 'COMMISSIONING_EVENT' ? _v('pcl-ce-result') || null : null,
+      energisationResult: type === 'COMMISSIONING_EVENT' ? _v('pcl-ce-result') || 'PENDING' : null,
+      energisationTapPosition: type === 'COMMISSIONING_EVENT' ? _n('pcl-ce-tap') : null,
+      inrushCurrentRatio: type === 'COMMISSIONING_EVENT' ? _n('pcl-ce-inrush') : null,
+      loadPct: type === 'OTI_WTI_READING' ? loadPct : null,
       chargingVoltageKv:         _n('pcl-ce-voltage'),
       energizationMode:          _v('pcl-ce-mode') || null,
       customerWitness:           _v('pcl-ce-witness'),
@@ -570,6 +612,9 @@ const ViewPostCommissioningLog = globalThis.ViewPostCommissioningLog = (() => {
       if (gases.some(key => data[key] == null || !Number.isFinite(data[key]) || data[key] < 0)) {
         toast('Enter valid non-negative gas readings', 'error'); return;
       }
+    }
+    if (type === 'WARRANTY_MILESTONE') {
+      data.warrantyExpiryDate = _warrantyDate(data.warrantyStartDate, data.warrantyMonths);
     }
     if (editId && Auth.refuseMove(PCL.find(editId), tx)) return;
     if (editId) {

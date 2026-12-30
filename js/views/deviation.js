@@ -38,6 +38,7 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
     update(id,patch,actor){ const p=DB.find('deviations',id); const r=DB.update('deviations',id,patch); DB.audit(actor,'Deviation',id,'UPDATE',p,r); return r; },
     delete(id,actor){ const p=DB.find('deviations',id); DB.audit(actor,'Deviation',id,'DELETE',p,null); return DB.delete('deviations',id); },
     submit(id,actor){ const p=DB.find('deviations',id); const r=DB.update('deviations',id,{status:'PENDING_APPROVAL',submittedAt:new Date().toISOString(),submittedBy:actor}); DB.audit(actor,'Deviation',id,'SUBMIT',p,r); return r; },
+    reopen(id,actor){ const p=DB.find('deviations',id); const r=DB.update('deviations',id,{status:'OPEN'}); DB.audit(actor,'Deviation',id,'REOPEN',p,r); return r; },
     approve(id,remarks,actor){ const p=DB.find('deviations',id); const r=DB.update('deviations',id,{status:'APPROVED',approvedAt:new Date().toISOString(),approvedBy:actor,approvalRemarks:remarks}); DB.audit(actor,'Deviation',id,'APPROVE',p,r); return r; },
     reject(id,remarks,actor){ const p=DB.find('deviations',id); const r=DB.update('deviations',id,{status:'REJECTED',rejectedAt:new Date().toISOString(),rejectedBy:actor,rejectionRemarks:remarks}); DB.audit(actor,'Deviation',id,'REJECT',p,r); return r; },
     close(id,actor){ const p=DB.find('deviations',id); const r=DB.update('deviations',id,{status:'CLOSED',closedAt:new Date().toISOString(),closedBy:actor}); DB.audit(actor,'Deviation',id,'CLOSE',p,r); return r; },
@@ -45,7 +46,10 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
 
   function canApprove() { return Auth.can(['ADMIN', 'SERVICE_MANAGER']); }
   function canDeleteDev(d) { return Auth.canDelete(d) && ['OPEN', ...(Auth.can(['ADMIN']) ? ['PENDING_APPROVAL', 'REJECTED'] : [])].includes(d.status || 'OPEN'); }
-  function isOwnDev(d, actor) { return d.submittedBy === actor || d.reportedById === actor || Auth.wrote(d); }
+  function isOwnDev(d, actor) {
+    return d.submittedBy === actor || d.reportedById === actor || Auth.wrote(d) ||
+      DB.filter('auditTrail', a => a.entityId === d.id && a.actorId === actor && a.action === 'SUBMIT').length > 0;
+  }
 
   let _devNum = 0;
   function nextDevNum() {
@@ -186,6 +190,8 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
           ${d.status==='OPEN' ? `
             <button class="btn btn-secondary" data-csp-onclick="${sealDelegatedAction`ViewDeviation.openEdit('${id}')`}">Edit</button>
             <button class="btn btn-primary"   data-csp-onclick="${sealDelegatedAction`ViewDeviation._submit('${id}')`}">Submit for Approval</button>` : ''}
+          ${d.status==='REJECTED' && Auth.canDelete(d) ? `
+            <button class="btn btn-primary" data-csp-onclick="${sealDelegatedAction`ViewDeviation._reopen('${id}')`}">Reopen for Resubmission</button>` : ''}
           ${d.status==='PENDING_APPROVAL' && canApprove() && !isOwnDev(d, actor) ? `
             <button class="btn btn-primary"  data-csp-onclick="${sealDelegatedAction`ViewDeviation._approveModal('${id}')`}">Approve</button>
             <button class="btn btn-danger"   data-csp-onclick="${sealDelegatedAction`ViewDeviation._rejectModal('${id}')`}">Reject</button>` : ''}
@@ -204,9 +210,9 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
             ${kv('Status',         statusBadge(d.status))}
             ${kv('Transformer',    t?.tagNumber || '—')}
             ${kv('Work Order',     wo?.workOrderCode || '—')}
-            ${kv('Commissioning Step', d.commissioningStepRef || '—')}
+            ${kv('Commissioning Step', esc(d.commissioningStepRef || '—'))}
             ${kv('Reported At',    Fmt.datetime(d.reportedAt))}
-            ${kv('Reported By',    d.reportedBy || '—')}
+            ${kv('Reported By',    esc(d.reportedBy || '—'))}
           </div>
         </div>
 
@@ -217,8 +223,8 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
             ${d.approvedAt  ? kv('Approved',  `${Fmt.datetime(d.approvedAt)}  by ${d.approvedBy||'—'}`)  : ''}
             ${d.rejectedAt  ? kv('Rejected',  `${Fmt.datetime(d.rejectedAt)}  by ${d.rejectedBy||'—'}`)  : ''}
             ${d.closedAt    ? kv('Closed',    `${Fmt.datetime(d.closedAt)}    by ${d.closedBy||'—'}`)    : ''}
-            ${d.approvalRemarks  ? kv('Approval Remarks', d.approvalRemarks)  : ''}
-            ${d.rejectionRemarks ? kv('Rejection Reason', d.rejectionRemarks) : ''}
+            ${d.approvalRemarks  ? kv('Approval Remarks', esc(d.approvalRemarks))  : ''}
+            ${d.rejectionRemarks ? kv('Rejection Reason', esc(d.rejectionRemarks)) : ''}
           </div>
         </div>
 
@@ -231,9 +237,9 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
           <div class="card-header"><h3 class="card-title">Root Cause &amp; Corrective Action</h3></div>
           <div class="card-body">
             <div class="csp-style-ef1483f157">Root Cause</div>
-            <p class="csp-style-4b9b096ae5">${d.rootCause||'—'}</p>
+            <p class="csp-style-4b9b096ae5">${esc(d.rootCause||'—')}</p>
             <div class="csp-style-ef1483f157">Corrective Action</div>
-            <p class="csp-style-530cb1814f">${d.correctiveAction||'—'}</p>
+            <p class="csp-style-530cb1814f">${esc(d.correctiveAction||'—')}</p>
           </div>
         </div>
       </div>`);
@@ -303,22 +309,24 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
 
   function openEdit(id) {
     const d = Deviations.find(id);
-    if (!d) return;
+    if (!d || d.status !== 'OPEN') return;
     openAdd(d.workOrderId);
-    setTimeout(() => {
-      ['deviationNumber','severity','transformerId','workOrderId','commissioningStepRef',
-       'reportedBy','description','rootCause','correctiveAction'].forEach(f => {
-        const el = document.getElementById('dv-'+f);
-        if (el) el.value = d[f] ?? '';
-      });
-      const form = document.getElementById('dv-form');
-      if (form) form.dataset.editId = id;
-    }, 50);
+    ['deviationNumber','severity','transformerId','workOrderId','commissioningStepRef',
+     'reportedBy','description','rootCause','correctiveAction'].forEach(f => {
+      const el = document.getElementById('dv-'+f);
+      if (el) el.value = d[f] ?? '';
+    });
+    const form = document.getElementById('dv-form');
+    if (form) form.dataset.editId = id;
   }
 
   function save(e) {
     e.preventDefault();
     const editId = document.getElementById('dv-form')?.dataset?.editId;
+    if (editId && Deviations.find(editId)?.status !== 'OPEN') {
+      toast('Only open deviations can be edited.', 'error');
+      return;
+    }
     const actor  = Auth.currentUser()?.id || 'system';
 
     const data = {
@@ -354,9 +362,19 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
   }
 
   function _submit(id) {
+    const d = Deviations.find(id);
+    if (!d || d.status !== 'OPEN') return;
     const actor = Auth.currentUser()?.id || 'system';
     Deviations.submit(id, actor);
     toast('Deviation submitted for approval.', 'success');
+    renderDetail(id);
+  }
+
+  function _reopen(id) {
+    const d = Deviations.find(id);
+    if (!d || d.status !== 'REJECTED' || !Auth.canDelete(d)) return;
+    Deviations.reopen(id, Auth.currentUser().id);
+    toast('Deviation reopened. Edit the details and submit for approval.', 'success');
     renderDetail(id);
   }
 
@@ -375,7 +393,7 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
   function _doApprove(id) {
     const actor   = Auth.currentUser()?.id || 'system';
     const dv = Deviations.find(id);
-    if (!dv) return;
+    if (!dv || dv.status !== 'PENDING_APPROVAL') return;
     if (!canApprove()) { toast('Only Admin or Service Manager can approve deviations.', 'error'); return; }
     if (isOwnDev(dv, actor)) { toast('You cannot approve a deviation you reported or submitted.', 'error'); return; }
     const remarks = document.getElementById('ap-remarks')?.value.trim() || '';
@@ -402,7 +420,7 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
     if (!remarks) { toast('Rejection reason is required.', 'error'); return; }
     const actor = Auth.currentUser()?.id || 'system';
     const dv = Deviations.find(id);
-    if (!dv) return;
+    if (!dv || dv.status !== 'PENDING_APPROVAL') return;
     if (!canApprove()) { toast('Only Admin or Service Manager can reject deviations.', 'error'); return; }
     if (isOwnDev(dv, actor)) { toast('You cannot reject a deviation you reported or submitted.', 'error'); return; }
     Deviations.reject(id, remarks, actor);
@@ -412,6 +430,7 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
   }
 
   function _close(id) {
+    if (Deviations.find(id)?.status !== 'APPROVED') return;
     const actor = Auth.currentUser()?.id || 'system';
     if (!canApprove()) { toast('Only Admin or Service Manager can close deviations.', 'error'); return; }
     Deviations.close(id, actor);
@@ -481,5 +500,5 @@ const ViewDeviation = globalThis.ViewDeviation = (() => {
     renderPicker();
   }
 
-  return { render, renderDetail, renderPicker, renderForWorkOrder, openAdd, openEdit, save, applyFilter, confirmDelete, _doDelete, _submit, _approveModal, _doApprove, _rejectModal, _doReject, _close };
+  return { render, renderDetail, renderPicker, renderForWorkOrder, openAdd, openEdit, save, applyFilter, confirmDelete, _doDelete, _submit, _reopen, _approveModal, _doApprove, _rejectModal, _doReject, _close };
 })();

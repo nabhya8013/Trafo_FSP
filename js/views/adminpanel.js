@@ -873,7 +873,10 @@ const ViewAdminPanel = globalThis.ViewAdminPanel = (() => {
   }
 
   function exportData() {
+    if (!Auth.canDo('manageSettings')) return;
     const data = DB._getRaw();
+    const count = Object.values(data).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0);
+    if (!window.confirm(`Export backup containing ${count} records?`)) return;
     const json = JSON.stringify(data, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
     const url  = URL.createObjectURL(blob);

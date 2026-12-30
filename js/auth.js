@@ -127,7 +127,7 @@ const Auth = (() => {
     // ── Quality & Defects ─────────────────────────────────────────────
     manageDefects:    ['ADMIN', 'SERVICE_MANAGER', 'MANUFACTURER_ENGINEER', 'QA_INSPECTOR'],
     manageQuality:    ['ADMIN', 'SERVICE_MANAGER', 'MANUFACTURER_ENGINEER', 'QA_INSPECTOR'],
-    accessSignatures: ['ADMIN', 'SERVICE_MANAGER', 'MANUFACTURER_ENGINEER', 'QA_INSPECTOR', 'CUSTOMER_REP', 'THIRD_PARTY_INSPECTOR'],
+    accessSignatures: ['ADMIN', 'SERVICE_MANAGER', 'MANUFACTURER_ENGINEER', 'QA_INSPECTOR', 'CUSTOMER_REP', 'THIRD_PARTY_INSPECTOR', 'PROJECT_MANAGER', 'PLANT_HEAD'],
 
     // ── Safety & Compliance ───────────────────────────────────────────
     accessPTW:        ['ADMIN', 'SERVICE_MANAGER', 'MANUFACTURER_ENGINEER', 'QA_INSPECTOR', 'SAFETY_OFFICER'],

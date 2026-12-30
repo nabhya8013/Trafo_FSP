@@ -520,7 +520,7 @@ const ViewComplaints = globalThis.ViewComplaints = (() => {
             ? `<button class="btn btn-success" data-csp-onclick="${sealDelegatedAction`ViewComplaints.openResolve('${c.id}')`}">✅ Resolve</button>` : ''}
           ${active && canManage
             ? `<button class="btn btn-danger btn-sm" data-csp-onclick="${sealDelegatedAction`ViewComplaints.openReject('${c.id}')`}">✖ Reject</button>` : ''}
-          ${c.status === 'RESOLVED' && canManage
+          ${c.status === 'RESOLVED' && canManage && c.resolvedBy !== user?.id
             ? `<button class="btn btn-secondary" data-csp-onclick="${sealDelegatedAction`ViewComplaints.openClose('${c.id}')`}">🔒 Close</button>` : ''}
           ${canReopen(c, user)
             ? `<button class="btn btn-secondary btn-sm" data-csp-onclick="${sealDelegatedAction`ViewComplaints.openReopen('${c.id}')`}">🔄 Reopen</button>` : ''}
@@ -984,6 +984,10 @@ const ViewComplaints = globalThis.ViewComplaints = (() => {
   }
 
   function _doResolve(id) {
+    if (!Auth.canDo('resolveComplaints')) { toast('Permission denied', 'danger'); return; }
+    const current = find(id);
+    if (!current || !['UNDER_REVIEW','ESCALATED','IN_RESOLUTION'].includes(current.status)) return;
+    if (current.submittedBy === me()?.id) { toast('A different user must resolve this complaint', 'danger'); return; }
     const res     = document.getElementById('res-text')?.value.trim();
     const cause   = document.getElementById('res-cause')?.value.trim();
     const prevent = document.getElementById('res-prevent')?.value.trim();
@@ -1057,6 +1061,10 @@ const ViewComplaints = globalThis.ViewComplaints = (() => {
   }
 
   function _doClose(id) {
+    if (!Auth.canDo('manageComplaints')) { toast('Permission denied', 'danger'); return; }
+    const current = find(id);
+    if (!current || current.status !== 'RESOLVED' || !current.resolution?.trim()) return;
+    if (current.resolvedBy === me()?.id) { toast('A different user must confirm closure', 'danger'); return; }
     const note = document.getElementById('close-note')?.value.trim() || 'Complaint closed after resolution confirmed.';
     const c    = find(id);
     const user = me();
@@ -1088,6 +1096,7 @@ const ViewComplaints = globalThis.ViewComplaints = (() => {
   }
 
   function _doReopen(id) {
+    if (!find(id) || !canReopen(find(id), me())) { toast('Permission denied', 'danger'); return; }
     const reason = document.getElementById('reopen-reason')?.value.trim();
     if (!reason) { toast('Please provide a reason for reopening.', 'error'); return; }
     const c        = find(id);
@@ -1137,9 +1146,9 @@ const ViewComplaints = globalThis.ViewComplaints = (() => {
    * SUBMIT / EDIT FORM
    * ════════════════════════════════════════════════════════════════════════ */
   function openSubmit() {
-    const projs = (typeof Projects !== 'undefined' && Projects?.all) ? Projects.all().filter(p => p.status === 'ACTIVE') : [];
+    const projs = (typeof Projects !== 'undefined' && Projects?.all) ? Projects.all() : [];
     const trfms = (typeof Transformers !== 'undefined' && Transformers?.all) ? Transformers.all() : [];
-    const wos   = (typeof ViewWorkOrders !== 'undefined') ? DB.all('workOrders').filter(w => w.status !== 'CLOSED') : [];
+    const wos   = DB.all('workOrders').filter(w => w.status !== 'CLOSED');
 
     Modal.open('Submit a Complaint', `
       <div class="csp-style-5e54ac875d">
@@ -1300,6 +1309,14 @@ const ViewComplaints = globalThis.ViewComplaints = (() => {
           <input id="edit-title" class="form-control" value="${escHtml(c.title)}" maxlength="120">
         </div>
         <div class="form-group">
+          <label for="edit-cat" class="form-label">Category *</label>
+          <select id="edit-cat" class="form-control">${Object.entries(CATEGORIES).map(([key, v]) =>
+            `<option value="${key}" ${c.category === key ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+          <label for="edit-sev" class="form-label">Severity *</label>
+          <select id="edit-sev" class="form-control">${Object.keys(SEVERITIES).map(key =>
+            `<option value="${key}" ${c.severity === key ? 'selected' : ''}>${key}</option>`).join('')}</select>
+        </div>
+        <div class="form-group">
           <label for="edit-desc" class="form-label">Description <span class="req">*</span></label>
           <textarea id="edit-desc" class="form-control" rows="5">${escHtml(c.description || '')}</textarea>
         </div>
@@ -1335,7 +1352,14 @@ const ViewComplaints = globalThis.ViewComplaints = (() => {
     if (!title || !desc) { toast('Title and description are required.', 'error'); return; }
     const c    = find(id);
     const user = me();
+    if (!c || c.status !== 'SUBMITTED' || c.submittedBy !== user?.id) { toast('Permission denied', 'danger'); return; }
+    const category = document.getElementById('edit-cat')?.value;
+    const severity = document.getElementById('edit-sev')?.value;
+    if (!CATEGORIES[category] || !SEVERITIES[severity]) { toast('Select category and severity', 'danger'); return; }
+    const routing = resolveHandlerRole(category, severity);
     const patch = _tlEvent(c, 'EDITED', 'Complaint details updated by submitter.', c.status, {
+      category, severity, dueDate: severity === c.severity ? c.dueDate : calcDueDate(severity),
+      currentLevel: routing.level, assignedRole: routing.role,
       title, description: desc, projectId: projId, transformerId: trfId,
     });
     DB.update('complaints', id, patch);

@@ -322,6 +322,10 @@ const ViewMaterials = globalThis.ViewMaterials = (() => {
 
     if (!name) { toast('Item name is required', 'danger'); return; }
     if (!category || !unit) { toast('Category and unit are required', 'danger'); return; }
+    if (name.length < 2 || name.length > 150 ||
+      [cost, current, min].some(v => v !== '' && v != null && (!Number.isFinite(Number(v)) || Number(v) < 0))) {
+      toast('Check item name, cost and stock quantities', 'danger'); return;
+    }
 
     const u   = Auth.currentUser();
     const now = nowISO();
@@ -399,13 +403,14 @@ const ViewMaterials = globalThis.ViewMaterials = (() => {
     const notes  = document.getElementById('iss-notes')?.value?.trim();
 
     if (!woId)    { toast('Select a work order', 'danger'); return; }
-    if (!qty || qty <= 0) { toast('Enter a valid quantity', 'danger'); return; }
+    if (!Number.isFinite(qty) || qty <= 0) { toast('Enter a valid quantity', 'danger'); return; }
     if (qty > Number(item.currentStockQty)) {
       toast(`Quantity exceeds available stock (${item.currentStockQty} ${item.unit})`, 'danger');
       return;
     }
     if (!purposeNote) { toast('Purpose is required', 'danger'); return; }
 
+    if (!openWorkOrders().some(w => w.id === woId)) { toast('Select an open work order', 'danger'); return; }
     const u   = Auth.currentUser();
     const now = nowISO();
 
@@ -475,7 +480,7 @@ const ViewMaterials = globalThis.ViewMaterials = (() => {
     const notes      = document.getElementById('ret-notes')?.value?.trim();
     const maxReturn  = Number(iss.quantityIssued) - Number(iss.returnedQty || 0);
 
-    if (!returnQty || returnQty <= 0) { toast('Enter a valid return quantity', 'danger'); return; }
+    if (!Number.isFinite(returnQty) || returnQty <= 0) { toast('Enter a valid return quantity', 'danger'); return; }
     if (returnQty > maxReturn) {
       toast(`Cannot return more than ${maxReturn} (balance outstanding)`, 'danger');
       return;
@@ -485,6 +490,7 @@ const ViewMaterials = globalThis.ViewMaterials = (() => {
     const u    = Auth.currentUser();
     const now  = nowISO();
 
+    if (!item) { toast('Catalog item not found', 'danger'); return; }
     const newReturnedQty = Number(iss.returnedQty || 0) + returnQty;
     const prevIss = { returnedQty: iss.returnedQty };
     DB.update('materialIssues', issueId, {

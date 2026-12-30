@@ -342,6 +342,10 @@ const ViewVisitors = globalThis.ViewVisitors = (() => {
           </div>
         </div>
         <div class="form-group">
+          <label for="vis-phone" class="form-label">Phone</label>
+          <input id="vis-phone" class="form-control" type="tel" placeholder="Indian mobile number">
+        </div>
+        <div class="form-group">
           <label for="vis-checkin" class="form-label">Check-In Date &amp; Time *</label>
           <input id="vis-checkin" class="form-control" type="datetime-local" value="${nowLocalDT()}" required>
         </div>
@@ -438,6 +442,7 @@ const ViewVisitors = globalThis.ViewVisitors = (() => {
     const vehicle      = document.getElementById('vis-vehicle')?.value?.trim() || null;
     const hostUserId   = document.getElementById('vis-host')?.value || null;
     const checkInRaw   = document.getElementById('vis-checkin')?.value;
+    const phone = document.getElementById('vis-phone')?.value?.trim() || null;
     const inductionDone = document.getElementById('vis-induction')?.checked || false;
     const inductionById = inductionDone ? (document.getElementById('vis-induction-by')?.value || null) : null;
     const ppeIssued    = document.getElementById('vis-ppe')?.checked || false;
@@ -453,6 +458,18 @@ const ViewVisitors = globalThis.ViewVisitors = (() => {
       return;
     }
 
+    const checkIn = new Date(checkInRaw);
+    if (!Projects.find(projectId) || !DB.find('users', hostUserId) || !PURPOSES.includes(purpose) ||
+      !Number.isFinite(checkIn.valueOf()) || checkIn.valueOf() > Date.now() + 60000) {
+      toast('Select an existing project and host, and enter a valid check-in time', 'error'); return;
+    }
+    if (phone && !/^(?:\+91)?[6-9]\d{9}$/.test(phone.replace(/[\s-]/g, ''))) {
+      toast('Enter a valid Indian mobile number', 'error'); return;
+    }
+    if (inductionDone && !DB.find('users', inductionById)) {
+      toast('Select who conducted the induction', 'error'); return;
+    }
+
     const u   = Auth.currentUser();
     const now = nowIso();
     const data = {
@@ -461,6 +478,7 @@ const ViewVisitors = globalThis.ViewVisitors = (() => {
       visitorName,
       organisation,
       designation,
+      phone,
       purposeOfVisit:     purpose,
       vehicleNumber:      vehicle,
       hostUserId,

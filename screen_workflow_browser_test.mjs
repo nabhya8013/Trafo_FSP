@@ -130,19 +130,22 @@ try {
     const course = add('trainingCourses', 'TrainingCourse', { name: 'Work at height', code: 'TRG-1', validityMonths: 12 });
     const trained = add('trainingRecords', 'TrainingRecord', { userId: secondId, courseId: course, completedAt: '2025-01-05', status: 'VALID' });
     const clearance = add('chargingClearances', 'ChargingClearance', { clearanceNumber: 'CC-1', transformerId: t.id, workOrderId: wo.id,
-      status: 'PENDING', ...Object.fromEntries(['tankChecksDone', 'foundationChecksDone', 'oilFilledVerified', 'nitrogenRelieved',
-        'bushingsInstalled', 'coolerConnected', 'buchholzPrimed', 'oltcOilFilled', 'earthingConnected', 'relaySettingsDone', 'ptwIssued',
-        'calibrationValid', 'clearanceFromSafety'].map(key => [key, true])) });
+      status: 'PENDING', ...Object.fromEntries(['preCommDone', 'relaySettingsDone', 'protectionDone', 'checklistDone',
+        'earthingConnected', 'fireProtectionReady', 'oilFilledVerified', 'buchholzPrimed', 'coolerConnected',
+        'oltcOilFilled', 'scadaReady', 'ptwIssued', 'signaturesVerified'].map(key => [key, true])) });
     return { p: p.id, t: t.id, wo: wo.id, ra: ra.id, ps: ps.id, test: test.id, author: me, day, cert, dev, course, trained, clearance, secondId };
   }, secondId);
   await synced(author, 'new records');
 
-  const doc = await author.evaluate(() => {
+  await author.evaluate(() => {
     ViewDocuments.render();
     ViewDocuments.openAddModal();
+  });
+  await author.locator('#doc-f-file').setInputFiles({ name: 'method.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nTest document') });
+  const doc = await author.evaluate(async () => {
     const offered = choices('doc-f-status');
     fill({ 'doc-f-title': 'Method statement', 'doc-f-status': 'UNDER_REVIEW', 'doc-f-preparer': Auth.currentUser().id });
-    submit('doc-form');
+    await ViewDocuments.createDocument();
     const rec = DB.all('documents')[0];
     ViewDocuments.openEditModal(rec.id);
     return { id: rec.id, offered, own: choices('doc-f-status') };

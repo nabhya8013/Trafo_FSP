@@ -121,9 +121,20 @@ const ViewPTW = globalThis.ViewPTW = (() => {
   }
 
   /* ── Create PTW ────────────────────────────────────────────────────── */
-  function openCreate(presetWorkOrderId) {
+  async function loadAssignees() {
+    try {
+      const result = await TFSPApi.listPtwAssignees();
+      return result.items || [];
+    } catch (error) {
+      toast('Could not load permit assignees. Try again.', 'danger');
+      return null;
+    }
+  }
+
+  async function openCreate(presetWorkOrderId) {
+    const engineers = await loadAssignees();
+    if (!engineers) return;
     const workOrders = WorkOrders.all().filter(w => ['ASSIGNED','IN_PROGRESS'].includes(w.status));
-    const engineers  = Users.all().filter(u => ['MANUFACTURER_ENGINEER','QA_INSPECTOR','THIRD_PARTY_INSPECTOR'].includes(u.role));
     const count = PermitsToWork.all().length + 1;
     const permitNum = `PTW-${new Date().getFullYear()}-${String(count).padStart(3,'0')}`;
 
@@ -203,7 +214,7 @@ const ViewPTW = globalThis.ViewPTW = (() => {
         <div class="form-group">
           <label for="ptw-issuedToId-8">Issued To *</label>
           <select name="issuedToId" required id="ptw-issuedToId-8">
-            <option value="">Select engineer</option>
+            <option value="">${engineers.length ? 'Select engineer' : 'No eligible assignees available'}</option>
             ${engineers.map(e => `<option value="${e.id}">${esc(e.fullName)} (${roleLabel(e.role)})</option>`).join('')}
           </select>
         </div>
@@ -266,7 +277,17 @@ const ViewPTW = globalThis.ViewPTW = (() => {
     if (!(NEXT[cur.status] || []).includes(newStatus)) { toast('Invalid status change', 'danger'); render(); return; }
     if (newStatus === 'ISSUED' && Auth.wrote(cur)) { toast('Someone other than the person who prepared this permit must issue it', 'danger'); return; }
     if (newStatus === 'ISSUED' && !cur.hazardType?.length) { toast('Identify the hazards before issuing the permit', 'danger'); return; }
-    if ((newStatus === 'ISSUED' || newStatus === 'ACTIVE') && cur.validTo && new Date(cur.validTo) < new Date()) {
+    if (['ISSUED','ACTIVE'].includes(newStatus) && (!cur.workDescription?.trim() ||
+        !cur.issuedToId || !cur.validFrom || !cur.validTo ||
+        !Number.isFinite(Date.parse(cur.validFrom)) || !Number.isFinite(Date.parse(cur.validTo)) ||
+        Date.parse(cur.validTo) <= Date.parse(cur.validFrom) ||
+        (cur.safetyObserverRequired && !cur.safetyObserverName?.trim()))) {
+      toast('Complete permit details, validity dates and required observer before issuing or activating', 'danger'); return;
+    }
+    if (newStatus === 'ACTIVE' && Date.parse(cur.validFrom) > Date.now()) {
+      toast('Permit is not valid yet', 'danger'); return;
+    }
+    if ((newStatus === 'ISSUED' || newStatus === 'ACTIVE') && cur.validTo && new Date(cur.validTo) <= new Date()) {
       toast('Permit validity has expired - edit Valid To before issuing/activating', 'danger');
       return;
     }
@@ -351,16 +372,15 @@ const ViewPTW = globalThis.ViewPTW = (() => {
   }
 
   /* ── Edit PTW (DRAFT only) ─────────────────────────────────────────── */
-  function openEdit(ptwId) {
+  async function openEdit(ptwId) {
     const p = PermitsToWork.find(ptwId);
     if (!p) return;
     if (p.status !== 'DRAFT') { toast('Only DRAFT permits can be edited', 'warning'); return; }
+    const engineers = await loadAssignees();
+    if (!engineers) return;
     const workOrders = WorkOrders.all().filter(w => ['ASSIGNED','IN_PROGRESS'].includes(w.status));
-    const engineers  = Users.all().filter(u => ['MANUFACTURER_ENGINEER','QA_INSPECTOR','THIRD_PARTY_INSPECTOR'].includes(u.role));
     const curWo = WorkOrders.find(p.workOrderId);
     if (curWo && !workOrders.some(w => w.id === curWo.id)) workOrders.unshift(curWo);
-    const curUser = Users.find(p.issuedToId);
-    if (curUser && !engineers.some(u => u.id === curUser.id)) engineers.unshift(curUser);
 
     Modal.open('Edit Permit to Work', `
       <form id="ptw-edit-form">
@@ -424,6 +444,7 @@ const ViewPTW = globalThis.ViewPTW = (() => {
           <div class="form-group">
             <label for="ptw-issuedToId-16">Issued To *</label>
             <select name="issuedToId" required id="ptw-issuedToId-16">
+              <option value="" ${!engineers.some(e => e.id === p.issuedToId) ? 'selected' : ''}>${engineers.length ? 'Select engineer' : 'No eligible assignees available'}</option>
               ${engineers.map(e => `<option value="${e.id}" ${e.id===p.issuedToId?'selected':''}>${esc(e.fullName)} (${roleLabel(e.role)})</option>`).join('')}
             </select>
           </div>

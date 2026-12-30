@@ -4,10 +4,11 @@ from datetime import datetime, timezone
 from math import isfinite
 import re
 
-from .approval_rules import (APPROVED_STATES, RESULT_STATES, VACUUM_REVIEW_FIELDS, WORKFLOWS, changed_fields, create_errors,
+from .approval_rules import (APPROVED_STATES, CHARGING_PREREQUISITES, RESULT_STATES, VACUUM_REVIEW_FIELDS, WORKFLOWS, changed_fields, create_errors,
                              status_key, update_errors)
 from .record_registry import FIELD_RECORD_TYPES
 from .validation_catalogue import validate_by_rule
+from .phase5_fields import validate_phase5_fields
 
 
 def validate_catalogue_field(rule_id: str, value, *, required: bool = False) -> dict[str, list[str]]:
@@ -87,6 +88,11 @@ def validate_record(record_type: str, payload: dict, status: str, *, creating: b
                                authors=(authors or set()) | {creator_id}, scope_changed=scope_changed)
     moved = status_key(status) != status_key(previous_status)
     status = status_key(status)
+    errors.update(validate_phase5_fields(record_type, payload))
+    if record_type == "chargingClearances" and moved and status == "ISSUED":
+        missing = sorted(key for key in CHARGING_PREREQUISITES if payload.get(key) is not True)
+        if missing:
+            errors["checklist"] = "Complete all charging prerequisites before issue: " + ", ".join(missing)
 
     if moved and status in APPROVED_STATES:
         if creator_id == actor_id and record_type not in WORKFLOWS and record_type not in FIELD_RECORD_TYPES:

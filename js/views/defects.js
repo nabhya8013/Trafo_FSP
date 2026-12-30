@@ -261,6 +261,7 @@ const ViewDefects = globalThis.ViewDefects = (() => {
           <div class="form-group">
             <label for="defects-severity-1">Severity *</label>
             <select name="severity" required id="defects-severity-1">
+              <option value="">Select severity</option>
               ${SEVERITIES.map(s => `<option value="${s}">${s}</option>`).join('')}
             </select>
           </div>
@@ -345,6 +346,9 @@ const ViewDefects = globalThis.ViewDefects = (() => {
 
   /* ── Create defect ────────────────────────────────────────────────────── */
   function createDefect(woId, fd) {
+    if (!Auth.canDo('manageDefects') || !fd.get('title')?.trim() || !SEVERITIES.includes(fd.get('severity'))) {
+      toast('Select a severity and enter a title', 'danger'); return;
+    }
     const u = Auth.currentUser();
     const rec = DB.insert('defects', {
       workOrderId:    woId,
@@ -429,6 +433,12 @@ const ViewDefects = globalThis.ViewDefects = (() => {
     const rootCause    = document.getElementById('defect-upd-rootcause').value  || null;
     const resolutionNote = document.getElementById('defect-upd-resolution').value.trim() || null;
 
+    if (!Auth.canDo('manageDefects')) { toast('Permission denied', 'danger'); return; }
+    if (!STATUSES.includes(status)) { toast('Invalid status', 'danger'); return; }
+    if (d.status === 'CLOSED' && status !== 'CLOSED') { toast('Closed defects cannot be reopened here', 'danger'); return; }
+    if (status === 'CLOSED' && d.status !== 'CLOSED' && (d.foundById === u?.id || Auth.wrote(d))) {
+      toast('A different user must close the defect', 'danger'); return;
+    }
     if (['RESOLVED', 'CLOSED'].includes(status) && !resolutionNote) {
       toast('Resolution note is required when resolving or closing a defect', 'danger');
       return;
@@ -507,7 +517,8 @@ const ViewDefects = globalThis.ViewDefects = (() => {
   /* ── Export defects to CSV ────────────────────────────────────────────── */
   function exportCsv(woId) {
     const wo = WorkOrders.find(woId);
-    const rows = byWorkOrder(woId).map(d => ({
+    const defects = FilterChips.apply('defects_' + woId, byWorkOrder(woId), { severity: SEVERITIES, status: STATUSES });
+    const rows = defects.map(d => ({
       code:       d.defectCode,
       title:      d.title,
       severity:   d.severity,

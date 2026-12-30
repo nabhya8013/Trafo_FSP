@@ -5,7 +5,7 @@
 const ViewReports = globalThis.ViewReports = (() => {
 
   /* ── CUSTOMER_REP scoping: one assigned transformer across all data ── */
-  function scope() {
+  function baseScope() {
     const u = Auth.currentUser();
     const restricted = u?.role === 'CUSTOMER_REP';
     const tid = restricted ? (u.assignedTransformerId || null) : null;
@@ -29,6 +29,80 @@ const ViewReports = globalThis.ViewReports = (() => {
   }
 
   /* ── Main render ──────────────────────────────────────────────────── */
+  // Filters describe a work-order cohort. Dates are inclusive.
+  let filters = { project: '', status: '', from: '', to: '' };
+  function scope() {
+    const sc = baseScope();
+    const { project, status, from, to } = filters;
+    const projectByTx = new Map(sc.transformers.map(t => [t.id, t.projectId]));
+    if (!(project || status || from || to)) return sc;
+    const workOrders = sc.workOrders.filter(w => {
+      const date = String(w.scheduledDate || w.createdAt || '').slice(0, 10);
+      return (!project || projectByTx.get(w.transformerId) === project || w.projectId === project)
+        && (!status || w.status === status)
+        && (!from || (date && date >= from)) && (!to || (date && date <= to));
+    });
+    const woIds = new Set(workOrders.map(w => w.id));
+    const txIds = new Set(workOrders.map(w => w.transformerId));
+    const projectIds = new Set(sc.transformers.filter(t => txIds.has(t.id)).map(t => t.projectId));
+    workOrders.forEach(w => { if (w.projectId) projectIds.add(w.projectId); });
+    // A project-only filter includes the project even before work orders exist.
+    if (project && !status && !from && !to) projectIds.add(project);
+    const steps = sc.steps.filter(s => woIds.has(s.workOrderId));
+    const stepIds = new Set(steps.map(s => s.id));
+    return {
+      ...sc, workOrders, steps,
+      projects: sc.projects.filter(p => projectIds.has(p.id)),
+      transformers: sc.transformers.filter(t => txIds.has(t.id)),
+      testRecords: sc.testRecords.filter(r => stepIds.has(r.stepId)),
+      ptws: sc.ptws.filter(r => woIds.has(r.workOrderId)),
+      defects: sc.defects.filter(r => woIds.has(r.workOrderId)),
+      incidents: sc.incidents.filter(r => woIds.has(r.workOrderId)),
+      loto: sc.loto.filter(r => woIds.has(r.workOrderId)),
+      dgas: sc.dgas.filter(r => txIds.has(r.transformerId))
+    };
+  }
+
+  function applyFilters() {
+    const value = id => document.getElementById('report-' + id)?.value || '';
+    const next = { project: value('project'), status: value('status'), from: value('from'), to: value('to') };
+    if (next.from && next.to && next.from > next.to) {
+      toast('Start date must be on or before end date', 'warning');
+      return;
+    }
+    filters = next;
+    render();
+  }
+  function clearFilters() {
+    filters = { project: '', status: '', from: '', to: '' };
+    render();
+  }
+  function confirmExport(count) {
+    return typeof window.confirm !== 'function' || window.confirm(`Export ${count} rows?`);
+  }
+  function filterControls() {
+    const sc = baseScope();
+    const statuses = [...new Set(sc.workOrders.map(w => w.status).filter(Boolean))].sort();
+    const option = (v, label, selected) => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(label)}</option>`;
+    return `<div class="filter-bar">
+      <label>Project <select id="report-project" data-csp-onchange="${sealDelegatedAction`ViewReports.applyFilters()`}">
+        ${option('', 'All projects', filters.project)}
+        ${sc.projects.map(p => option(p.id, p.title, filters.project)).join('')}
+      </select></label>
+      <label>Work order status <select id="report-status" data-csp-onchange="${sealDelegatedAction`ViewReports.applyFilters()`}">
+        ${option('', 'All statuses', filters.status)}
+        ${statuses.map(s => option(s, s, filters.status)).join('')}
+      </select></label>
+      <label>Work order date from <input type="date" id="report-from" value="${esc(filters.from)}"></label>
+      <label>To <input type="date" id="report-to" value="${esc(filters.to)}"></label>
+      <button class="btn btn-secondary" data-csp-onclick="${sealDelegatedAction`ViewReports.applyFilters()`}">Apply dates</button>
+      <button class="btn btn-outline" data-csp-onclick="${sealDelegatedAction`ViewReports.clearFilters()`}">Clear filters</button>
+    </div>`;
+  }
+
+  function safeBadge(value) {
+    return typeof value === 'string' && /^[A-Z_]+$/.test(value) ? badge(value) : esc(value);
+  }
   function render() {
     setBreadcrumb([{ label: 'Reports & Analytics' }]);
 
@@ -49,14 +123,14 @@ const ViewReports = globalThis.ViewReports = (() => {
     WO_STATUS_KEYS.forEach(k => { woByStatus[k] = workOrders.filter(w => w.status === k).length; });
     const woOther = workOrders.filter(w => !WO_STATUS_KEYS.includes(w.status)).length;
     if (woOther) woByStatus.OTHER = woOther;
-    const woTypes = {};
-    workOrders.forEach(w => { woTypes[w.type] = (woTypes[w.type] || 0) + 1; });
+    const woTypes = Object.create(null);
+    workOrders.forEach(w => { woTypes[w.type || 'Unknown'] = (woTypes[w.type || 'Unknown'] || 0) + 1; });
 
-    const testByType = {};
-    testRecords.forEach(r => { testByType[r.testType] = (testByType[r.testType] || 0) + 1; });
+    const testByType = Object.create(null);
+    testRecords.forEach(r => { testByType[r.testType || 'Unknown'] = (testByType[r.testType || 'Unknown'] || 0) + 1; });
 
-    const tByStatus = {};
-    transformers.forEach(t => { tByStatus[t.status] = (tByStatus[t.status] || 0) + 1; });
+    const tByStatus = Object.create(null);
+    transformers.forEach(t => { tByStatus[t.status || 'Unknown'] = (tByStatus[t.status || 'Unknown'] || 0) + 1; });
 
     /* Project progress table */
     const projRows = projects.map(p => {
@@ -68,7 +142,7 @@ const ViewReports = globalThis.ViewReports = (() => {
       return `<tr>
         <td><span class="font-medium">${esc(p.title)}</span><div class="text-muted csp-style-0da13144de">${esc(p.projectCode)}</div></td>
         <td>${esc(p.clientName)}</td>
-        <td>${badge(p.status)}</td>
+        <td>${safeBadge(p.status)}</td>
         <td>${pTransformers.length}</td>
         <td>${pWOs.length}</td>
         <td>
@@ -114,6 +188,7 @@ const ViewReports = globalThis.ViewReports = (() => {
         </div>
       </div>
 
+      ${filterControls()}
       <!-- KPI Row -->
       ${(() => {
         const defects   = sc.defects;
@@ -179,8 +254,8 @@ const ViewReports = globalThis.ViewReports = (() => {
           return `<tr>
             <td class="text-sm">${fmtDate(r.sampledAt)}</td>
             <td class="font-medium">${esc(t?.tagNumber||'—')}</td>
-            <td>${r.h2||0}</td><td>${r.ch4||0}</td><td>${r.c2h2||0}</td>
-            <td><strong>${r.tdcg||0}</strong></td>
+            <td>${esc(r.h2 ?? 0)}</td><td>${esc(r.ch4 ?? 0)}</td><td>${esc(r.c2h2 ?? 0)}</td>
+            <td><strong>${esc(r.tdcg ?? 0)}</strong></td>
             <td>${sev}</td>
           </tr>`;
         }).join('');
@@ -216,7 +291,7 @@ const ViewReports = globalThis.ViewReports = (() => {
             <td class="font-mono font-medium text-sm">${esc(d.defectCode)}</td>
             <td>${esc(d.title)}</td>
             <td><span class="badge ${sev}">${esc(d.severity)}</span></td>
-            <td>${badge(d.status)}</td>
+            <td>${safeBadge(d.status)}</td>
             <td class="text-sm">${esc(wo?.workOrderCode||'—')}</td>
             <td class="text-sm">${fmtDate(d.foundAt)}</td>
           </tr>`;
@@ -305,7 +380,7 @@ const ViewReports = globalThis.ViewReports = (() => {
           })}},
       ],
     });
-    openPrintWindow(html, `project-${p.projectCode}`);
+    if (confirmExport(pTrans.length + pSteps.length + pTests.length)) openPrintWindow(html, `project-${p.projectCode}`);
   }
 
   function downloadMasterReport() {
@@ -325,7 +400,7 @@ const ViewReports = globalThis.ViewReports = (() => {
         ]}};
       }),
     });
-    openPrintWindow(html, 'master-report');
+    if (confirmExport(projects.length)) openPrintWindow(html, 'master-report');
   }
 
   function buildReportHtml({ title, sections }) {
@@ -368,6 +443,7 @@ const ViewReports = globalThis.ViewReports = (() => {
   function exportProjectsCSV() {
     const rows = scope().projects;
     const headers = ['id','projectCode','title','clientName','substationName','stateCode','status','contractedDate','targetDate','completionDate'];
+    if (!confirmExport(rows.length)) return;
     ExportUtils.csv(rows, headers, 'projects.csv');
     toast('Projects CSV downloaded.', 'success');
   }
@@ -384,6 +460,7 @@ const ViewReports = globalThis.ViewReports = (() => {
         assignedTo: w.assignedToId, createdAt: w.createdAt, dueDate: w.dueDate, closedAt: w.completedDate,
       };
     });
+    if (!confirmExport(rows.length)) return;
     ExportUtils.csv(rows, ['id','workOrderCode','type','status','transformerTag','priority','assignedTo','createdAt','dueDate','closedAt'], 'workorders.csv');
     toast('Work Orders CSV downloaded.', 'success');
   }
@@ -395,6 +472,7 @@ const ViewReports = globalThis.ViewReports = (() => {
       manufactureYear: t.manufactureYear || t.yearOfMfr || '',
     }));
     const headers = ['id','tagNumber','serialNumber','manufacturer','mvaRating','kvPrimary','kvSecondary','status','projectId','location','manufactureYear'];
+    if (!confirmExport(rows.length)) return;
     ExportUtils.csv(rows, headers, 'transformers.csv');
     toast('Transformers CSV downloaded.', 'success');
   }
@@ -407,6 +485,7 @@ const ViewReports = globalThis.ViewReports = (() => {
       foundAt: d.foundAt, resolvedAt: d.resolvedAt||'',
       costEstimate: d.costEstimate||'',
     }));
+    if (!confirmExport(rows.length)) return;
     ExportUtils.csv(rows, ['defectCode','title','severity','status','category','defectSource','location','rootCause','correctiveAction','foundAt','resolvedAt','costEstimate'], 'defects.csv');
     toast('Defects CSV downloaded.', 'success');
   }
@@ -422,6 +501,7 @@ const ViewReports = globalThis.ViewReports = (() => {
         lab: r.lab||'', labReportNo: r.labReportNo||'', sampledByName: r.sampledByName||'',
       };
     });
+    if (!confirmExport(rows.length)) return;
     ExportUtils.csv(rows, ['transformer','sampledAt','sampleMethod','h2','ch4','c2h6','c2h4','c2h2','co','co2','tdcg','oilTempC','ambientTempC','lab','labReportNo','sampledByName'], 'dga-readings.csv');
     toast('DGA CSV downloaded.', 'success');
   }
@@ -452,8 +532,8 @@ const ViewReports = globalThis.ViewReports = (() => {
           rows: incidents.map(i => [i.incidentNo||i.id.slice(0,8), i.title||'—', i.severity||'—', i.status||'—', fmtDate(i.reportedAt||i.createdAt)]) }},
       ],
     });
-    openPrintWindow(html, 'safety-report');
+    if (confirmExport(ptws.length + loto.length + incidents.length)) openPrintWindow(html, 'safety-report');
   }
 
-  return { render, downloadProjectReport, downloadMasterReport, downloadSafetyReport, exportProjectsCSV, exportWorkOrdersCSV, exportTransformersCSV, exportDefectsCSV, exportDGACSV };
+  return { render, applyFilters, clearFilters, downloadProjectReport, downloadMasterReport, downloadSafetyReport, exportProjectsCSV, exportWorkOrdersCSV, exportTransformersCSV, exportDefectsCSV, exportDGACSV };
 })();

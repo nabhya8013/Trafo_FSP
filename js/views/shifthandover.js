@@ -45,7 +45,7 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
   function userName(userId) {
     if (!userId) return '—';
     const u = DB.find('users', userId);
-    return u ? u.fullName : '—';
+    return u ? esc(u.fullName) : '—';
   }
 
   function nextHandoverCode() {
@@ -97,7 +97,7 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
     const u = Auth.currentUser();
     if (!u || h.status !== 'HANDED_OVER' || u.id === h.handingOverById) return false;
     if (!h.handingOverById && Auth.wrote(h)) return false;
-    return !h.takingOverById || h.takingOverById === u.id || u.role === 'ADMIN';
+    return !h.takingOverById || h.takingOverById === u.id;
   }
 
   function userOptions(selectedId) {
@@ -110,7 +110,7 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
     if (!value) return '';
     return `<div class="csp-style-363cdaa22c">
       <div class="csp-style-6489488e98">${label}</div>
-      <div class="csp-style-f9e147cccf">${value}</div>
+      <div class="csp-style-f9e147cccf">${esc(value)}</div>
     </div>`;
   }
 
@@ -515,6 +515,13 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
       toast('Please fill in all required fields', 'error');
       return;
     }
+    if (takingById && handingById === takingById) {
+      toast('Handing over and taking over must be different users', 'danger'); return;
+    }
+    if (shiftDate > todayStr()) { toast('Shift date cannot be in the future', 'danger'); return; }
+    if (!Number.isNaN(manpower) && (manpower < 0 || !Number.isInteger(Number(document.getElementById('sho-manpower')?.value)))) {
+      toast('Manpower must be a non-negative whole number', 'danger'); return;
+    }
     if (incidents && !incidentDet) {
       toast('Please provide incident details', 'error');
       return;
@@ -622,32 +629,32 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
 
         <div class="form-group">
           <label for="sho-e-weather" class="form-label">Weather Summary</label>
-          <input id="sho-e-weather" type="text" class="form-control" value="${h.weatherSummary || ''}">
+          <input id="sho-e-weather" type="text" class="form-control" value="${esc(h.weatherSummary || '')}">
         </div>
 
         <div class="form-group">
           <label for="sho-e-completed" class="form-label">Work Completed This Shift</label>
-          <textarea id="sho-e-completed" class="form-control" rows="3">${h.workCompleted || ''}</textarea>
+          <textarea id="sho-e-completed" class="form-control" rows="3">${esc(h.workCompleted || '')}</textarea>
         </div>
         <div class="form-group">
           <label for="sho-e-wip" class="form-label">Work In Progress</label>
-          <textarea id="sho-e-wip" class="form-control" rows="2">${h.workInProgress || ''}</textarea>
+          <textarea id="sho-e-wip" class="form-control" rows="2">${esc(h.workInProgress || '')}</textarea>
         </div>
         <div class="form-group">
           <label for="sho-e-outstanding" class="form-label">Outstanding Work for Next Shift</label>
-          <textarea id="sho-e-outstanding" class="form-control" rows="2">${h.outstandingWork || ''}</textarea>
+          <textarea id="sho-e-outstanding" class="form-control" rows="2">${esc(h.outstandingWork || '')}</textarea>
         </div>
         <div class="form-group">
           <label for="sho-e-isolations" class="form-label">Isolations / LOTO In Place</label>
-          <textarea id="sho-e-isolations" class="form-control" rows="2">${h.isolationsInPlace || ''}</textarea>
+          <textarea id="sho-e-isolations" class="form-control" rows="2">${esc(h.isolationsInPlace || '')}</textarea>
         </div>
         <div class="form-group">
           <label for="sho-e-equipment" class="form-label">Equipment Status</label>
-          <textarea id="sho-e-equipment" class="form-control" rows="2">${h.equipmentStatus || ''}</textarea>
+          <textarea id="sho-e-equipment" class="form-control" rows="2">${esc(h.equipmentStatus || '')}</textarea>
         </div>
         <div class="form-group">
           <label for="sho-e-materials" class="form-label">Materials Used</label>
-          <textarea id="sho-e-materials" class="form-control" rows="2">${h.materialsUsed || ''}</textarea>
+          <textarea id="sho-e-materials" class="form-control" rows="2">${esc(h.materialsUsed || '')}</textarea>
         </div>
 
         <div class="form-group">
@@ -664,7 +671,7 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
           </div>
           <div class="form-group">
             <label for="sho-e-incident-details" class="form-label">Incident Details *</label>
-            <textarea id="sho-e-incident-details" class="form-control" rows="3">${h.incidentDetails || ''}</textarea>
+            <textarea id="sho-e-incident-details" class="form-control" rows="3">${esc(h.incidentDetails || '')}</textarea>
           </div>
         </div>
 
@@ -696,7 +703,15 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
       return;
     }
 
-    const manpower = parseInt(document.getElementById('sho-e-manpower')?.value, 10);
+    const handing = document.getElementById('sho-e-handing-over')?.value;
+    const taking = document.getElementById('sho-e-taking-over')?.value;
+    if (taking && handing === taking) { toast('Handing over and taking over must be different users', 'danger'); return; }
+    if (document.getElementById('sho-e-shift-date')?.value > todayStr()) { toast('Shift date cannot be in the future', 'danger'); return; }
+    const rawManpower = document.getElementById('sho-e-manpower')?.value;
+    if (rawManpower && (!/^\d+$/.test(rawManpower) || !Number.isSafeInteger(Number(rawManpower)))) {
+      toast('Manpower must be a non-negative whole number', 'danger'); return;
+    }
+    const manpower = parseInt(rawManpower, 10);
     const u = Auth.currentUser();
     const prev = { ...h };
     const patch = {
@@ -734,7 +749,15 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
     if (!h) { toast('Handover not found', 'danger'); return; }
     if (h.status !== 'DRAFT') { toast('Only DRAFT handovers can be handed over', 'danger'); return; }
 
+    if (!h.handingOverById || !h.safetyStatus || !h.shiftDate || h.shiftDate > todayStr() ||
+        (h.takingOverById && h.takingOverById === h.handingOverById) ||
+        (h.incidentsOccurred && !h.incidentDetails?.trim())) {
+      toast('Complete the handover details and select distinct users before handing over', 'danger'); return;
+    }
     const u = Auth.currentUser();
+    if (!u || !Auth.canDo('manageOperations') || u.id !== h.handingOverById) {
+      toast('Only the handing-over user can submit this handover', 'danger'); return;
+    }
     const prev = { ...h };
     const patch = { status: 'HANDED_OVER', updatedAt: nowIso() };
     DB.update('shiftHandovers', handoverId, patch);
@@ -751,13 +774,15 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
     if (h.status !== 'HANDED_OVER') { toast('Only HANDED_OVER handovers can be acknowledged', 'danger'); return; }
 
     const u = Auth.currentUser();
+    if (!u || !Auth.canDo('manageOperations')) { toast('Permission denied', 'danger'); return; }
     if (u.id === h.handingOverById) { toast('You cannot acknowledge your own handover', 'danger'); return; }
-    if (h.takingOverById && u.id !== h.takingOverById && u.role !== 'ADMIN') { toast('Only the designated taking-over user can acknowledge this handover', 'danger'); return; }
+    if (h.takingOverById && u.id !== h.takingOverById) { toast('Only the designated taking-over user can acknowledge this handover', 'danger'); return; }
     const now = nowIso();
     const prev = { ...h };
     const patch = {
       status:         'ACKNOWLEDGED',
       takingOverById: h.takingOverById || u.id,
+      acknowledgedById: u.id,
       acknowledgedAt: now,
       updatedAt:      now,
     };
@@ -780,7 +805,7 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
       if (!value) return '';
       return `<div class="section">
         <div class="section-header">${label}</div>
-        <p>${value}</p>
+        <p>${esc(value)}</p>
       </div>`;
     }
 
@@ -791,7 +816,7 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>Shift Handover Certificate — ${h.handoverCode || '—'}</title>
+  <title>Shift Handover Certificate — ${esc(h.handoverCode || '—')}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: Arial, sans-serif; font-size: 13px; color: #1a1a1a; padding: 32px; }
@@ -823,11 +848,11 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
   <div class="header-bar">
     <div>
       <h1>Shift Handover Certificate</h1>
-      <div class="sub">${project ? project.projectCode + ' — ' + project.title : h.projectId}${project && project.substationName ? ' · ' + project.substationName : ''}</div>
+      <div class="sub">${esc(project ? project.projectCode + ' — ' + project.title : h.projectId)}${esc(project && project.substationName ? ' · ' + project.substationName : '')}</div>
       <div class="csp-style-29ba4b0e5c">
         <span class="badge badge-${h.status.toLowerCase().replace('_','-')}">${h.status.replace('_',' ')}</span>
-        <strong class="csp-style-5e0faad207">${h.handoverCode || '—'}</strong>
-        ${wo ? `<span class="csp-style-f1fbd3339b">WO: ${wo.workOrderCode}</span>` : ''}
+        <strong class="csp-style-5e0faad207">${esc(h.handoverCode || '—')}</strong>
+        ${wo ? `<span class="csp-style-f1fbd3339b">WO: ${esc(wo.workOrderCode)}</span>` : ''}
       </div>
     </div>
     <div class="csp-style-54c2afb7ba">
@@ -839,7 +864,7 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
   <div class="grid4">
     <div class="kpi-card">
       <div class="kpi-label">Shift Type</div>
-      <div class="kpi-value">${SHIFT_ICONS[h.shiftType] || ''} ${h.shiftType}</div>
+      <div class="kpi-value">${SHIFT_ICONS[h.shiftType] || ''} ${esc(h.shiftType)}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Shift Date</div>
@@ -847,7 +872,7 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Manpower</div>
-      <div class="kpi-value">${h.manpowerCount != null ? h.manpowerCount + ' workers' : '—'}</div>
+      <div class="kpi-value">${esc(h.manpowerCount != null ? h.manpowerCount + ' workers' : '—')}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Incidents</div>
@@ -858,7 +883,7 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
   <div class="grid2">
     <div class="kpi-card">
       <div class="kpi-label">Handing Over</div>
-      <div class="kpi-value">${userName(h.handingOverById)}</div>
+      <div class="kpi-value">${esc(userName(h.handingOverById))}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Taking Over</div>
@@ -877,23 +902,23 @@ const ViewShiftHandover = globalThis.ViewShiftHandover = (() => {
   ${h.incidentsOccurred && h.incidentDetails ? `
   <div class="incident-box">
     <div class="section-header">⚠ Incident Details</div>
-    <p>${h.incidentDetails}</p>
+    <p>${esc(h.incidentDetails)}</p>
   </div>` : ''}
 
   ${printSection('Additional Notes', h.notes)}
 
   <div class="sig-row">
     <div class="sig-box">
-      <strong>${userName(h.handingOverById)}</strong><br>
+      <strong>${esc(userName(h.handingOverById))}</strong><br>
       Handing Over — ${fmtDate(h.shiftDate)}
     </div>
     <div class="sig-box">
-      ${h.takingOverById ? `<strong>${userName(h.takingOverById)}</strong><br>Taking Over — ${h.acknowledgedAt ? fmtDateTime(h.acknowledgedAt) : 'Not yet acknowledged'}` : '<em class="csp-style-8b490eb614">Pending acknowledgement</em>'}
+      ${h.takingOverById ? `<strong>${esc(userName(h.takingOverById))}</strong><br>Taking Over — ${h.acknowledgedAt ? fmtDateTime(h.acknowledgedAt) : 'Not yet acknowledged'}` : '<em class="csp-style-8b490eb614">Pending acknowledgement</em>'}
     </div>
   </div>
 
   <div class="footer">
-    <span>${project ? project.projectCode + ' · ' + (project.clientName || '') : ''}</span>
+    <span>${esc(project ? project.projectCode + ' · ' + (project.clientName || '') : '')}</span>
     <span>Printed: ${new Date().toLocaleString('en-IN')}</span>
   </div>
 </body>

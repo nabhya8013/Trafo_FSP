@@ -14,7 +14,7 @@ from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.approval_rules import CONTROLLED_TYPES, FIELD_RECORD_TYPES, WORKFLOWS, status_key
+from app.approval_rules import CHARGING_PREREQUISITES, CONTROLLED_TYPES, FIELD_RECORD_TYPES, WORKFLOWS, status_key
 from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.models import AuditEvent, Project, Record, Tenant, TenantMembership, Transformer, User
@@ -150,7 +150,8 @@ LIFECYCLES = {
         ("so", "ISSUED", {"issuedById": "@me"}), ("me", "ACTIVE", {}), ("me", "SUSPENDED", {}), ("me2", "ACTIVE", {}),
         ("me", "CLOSED", {"closedAt": NOW, "closedById": "@me", "postWorkInspectionDone": True,
                           "postWorkInspectionById": "@me", "postWorkInspectionAt": NOW, "notes": "Cold"})]),
-    "chargingClearances": ("me", {"clearanceNumber": "CC-1", "tankChecksDone": False}, [
+    "chargingClearances": ("me", {"clearanceNumber": "CC-1", "tankChecksDone": False,
+                                  **dict.fromkeys(CHARGING_PREREQUISITES, True)}, [
         ("qa", "PENDING", {"tankChecksDone": True}), ("so", "ISSUED", {"issuedAt": NOW, "issuedBy": "@me"}),
         ("so2", "REVOKED", {"revokedAt": NOW, "revokedBy": "@me", "revokeReason": "Relay changed"})]),
     "workOrders": ("me", {"workOrderCode": "WO-1", "assignedToId": "@fe"}, [
@@ -392,13 +393,27 @@ def test_shift_handover_is_taken_over_by_the_named_person(api):
     ok(api.update("sm", row, "ACKNOWLEDGED", acknowledgedAt=NOW))
 
 
+def test_shift_handover_acknowledgment_stamp_is_bound_and_locked(api):
+    payload = {"handingOverById": "@me", "takingOverById": "@sm", "workCompleted": "x"}
+    refused(api.create("me", "shiftHandovers", "DRAFT", {**payload, "acknowledgedById": "@me"}))
+    row = ok(api.update("me", ok(api.create("me", "shiftHandovers", "DRAFT", payload)), "HANDED_OVER"))
+    refused(api.update("sm", row, acknowledgedById="@me"))
+    refused(api.update("me", row, "ACKNOWLEDGED", acknowledgedById="@me", acknowledgedAt=NOW))
+    refused(api.update("me2", row, "ACKNOWLEDGED", acknowledgedById="@me2", acknowledgedAt=NOW))
+    refused(api.update("sm", row, "ACKNOWLEDGED", acknowledgedById="@me2", acknowledgedAt=NOW))
+    row = ok(api.update("sm", row, "ACKNOWLEDGED", acknowledgedById="@sm", acknowledgedAt=NOW))
+    assert row["payload"]["acknowledgedById"] == api.world.ids["sm"]
+    refused(api.update("sm", row, acknowledgedById="@me2"))
+    refused(api.update("admin", row, acknowledgedById=None))
+
+
 def test_expired_permit_cannot_be_issued(api):
     row = ok(api.create("so", "permit_to_work", "DRAFT", {"hazardType": ["HV"], "validTo": "2020-01-01T00:00:00Z"}))
     refused(api.update("so2", row, "ISSUED"))
     ok(api.update("so2", row, "CLOSED"))
 
 
-CHAIN = ["MANUFACTURER_ENGINEER", "QA_INSPECTOR", "CUSTOMER_REP", "THIRD_PARTY_INSPECTOR"]
+CHAIN = ["MANUFACTURER_ENGINEER", "QA_INSPECTOR", "CUSTOMER_REP", "SERVICE_MANAGER", "PROJECT_MANAGER", "PLANT_HEAD"]
 
 
 def _signed(row, index, user_id):
@@ -420,8 +435,8 @@ def test_signature_chain(api):
     refused(api.update("qa", row, **_signed(row, 1, ids["qa"])))            # out of turn
     refused(api.update("qa", row, **_signed(row, 0, ids["qa"])))            # wrong role
     refused(api.update("me", row, **_signed(row, 0, ids["me2"])))           # as someone else
-    for index, name in enumerate(["me", "qa", "cust", "tpi"]):
-        row = ok(api.update(name, row, "COMPLETED" if index == 3 else "PENDING", **_signed(row, index, ids[name])))
+    for index, name in enumerate(["me", "qa", "cust", "sm", "pm", "ph"]):
+        row = ok(api.update(name, row, "COMPLETED" if index == len(CHAIN) - 1 else "PENDING", **_signed(row, index, ids[name])))
         if index == 0:
             refused(api.update("admin", row, signingChain=blank["signingChain"], currentStep=0))
             refused(api.delete("tpi", row), "RECORD_LOCKED")

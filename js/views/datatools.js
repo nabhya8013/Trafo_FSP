@@ -234,15 +234,21 @@ const ViewDataTools = globalThis.ViewDataTools = (() => {
 
   /* ── Export / import ────────────────────────────────────────────────── */
   function exportJSON() {
-    ExportUtils.json(DB._getRaw(), `tfsp-export-${new Date().toISOString().slice(0, 10)}.json`);
+    if (!Auth.canDo('manageSync')) return;
+    const data = DB._getRaw();
+    const count = Object.values(data).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0);
+    if (!window.confirm(`Export backup containing ${count} records?`)) return;
+    ExportUtils.json(data, `tfsp-export-${new Date().toISOString().slice(0, 10)}.json`);
     toast('Database exported', 'success');
   }
 
   function exportCSV() {
+    if (!Auth.canDo('manageSync')) return;
     const table = document.getElementById('dt-csv-table')?.value;
     if (!table) return;
     const rows = DB.all(table);
     if (!rows.length) { toast('Table is empty', 'warning'); return; }
+    if (!window.confirm(`Export ${rows.length} rows?`)) return;
     const headers = [...new Set(rows.flatMap(r => Object.keys(r)))];
     const flat = rows.map(r => Object.fromEntries(headers.map(h => {
       const v = r[h];

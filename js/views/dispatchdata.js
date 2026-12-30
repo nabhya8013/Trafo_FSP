@@ -294,7 +294,7 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
 
           <div class="form-group">
             <label for="fdd-refno" class="form-label">Dispatch Ref. No. *</label>
-            <input id="fdd-refno" class="form-control" type="text" placeholder="e.g. ABB-DISP-2025-001" required value="${r?.dispatchRefNo||''}">
+            <input id="fdd-refno" class="form-control" type="text" placeholder="e.g. ABB-DISP-2025-001" required value="${esc(r?.dispatchRefNo || '')}">
           </div>
           <div class="form-group">
             <label for="fdd-dispdate" class="form-label">Dispatch Date *</label>
@@ -306,12 +306,20 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
           </div>
           <div class="form-group">
             <label for="fdd-by" class="form-label">Dispatched By (Name)</label>
-            <input id="fdd-by" class="form-control" type="text" value="${r?.dispatchedBy||''}">
+            <input id="fdd-by" class="form-control" type="text" value="${esc(r?.dispatchedBy || '')}">
+          </div>
+          <div class="form-group">
+            <label for="fdd-factory-sr">Factory Serial No.</label>
+            <input id="fdd-factory-sr" value="${esc(r?.factorySerialNo || '')}">
+          </div>
+          <div class="form-group">
+            <label for="fdd-dispdt">Dispatch Date &amp; Time</label>
+            <input id="fdd-dispdt" type="datetime-local" value="${_toLocalInput(r?.dispatchDatetime)}">
           </div>
           <div class="form-group">
             <label for="fdd-group" class="form-label">Consignment / Group Ref.</label>
             <input id="fdd-group" class="form-control" type="text" placeholder="Links multiple equipment — same customer / site / project"
-                   value="${r?.consignmentGroup||''}">
+                   value="${esc(r?.consignmentGroup || '')}">
           </div>
         </div>
 
@@ -357,7 +365,7 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
           <div class="csp-style-bcf68710ad">
             <div class="form-group csp-style-5b966c1555">
               <label for="fdd-sr-serial" class="form-label">Serial Number</label>
-              <input id="fdd-sr-serial" class="form-control" type="text" placeholder="e.g. SR-2025-0041" value="${r?.shockRecorderSerial||''}">
+              <input id="fdd-sr-serial" class="form-control" type="text" placeholder="e.g. SR-2025-0041" value="${esc(r?.shockRecorderSerial || '')}">
             </div>
             <div class="form-group csp-style-17e016f04a">
               <label for="fdd-sr-start" class="form-label">Recorder Start Date &amp; Time</label>
@@ -365,19 +373,19 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
             </div>
             <div class="form-group">
               <label for="fdd-sr-gx" class="form-label">Max G — X axis</label>
-              <input id="fdd-sr-gx" class="form-control" type="number" step="0.01" placeholder="g" value="${r?.shockMaxGX??''}">
+              <input id="fdd-sr-gx" class="form-control" type="number" min="0" step="0.01" placeholder="g" value="${r?.shockMaxGX??''}">
             </div>
             <div class="form-group">
               <label for="fdd-sr-gy" class="form-label">Max G — Y axis</label>
-              <input id="fdd-sr-gy" class="form-control" type="number" step="0.01" placeholder="g" value="${r?.shockMaxGY??''}">
+              <input id="fdd-sr-gy" class="form-control" type="number" min="0" step="0.01" placeholder="g" value="${r?.shockMaxGY??''}">
             </div>
             <div class="form-group">
               <label for="fdd-sr-gz" class="form-label">Max G — Z axis</label>
-              <input id="fdd-sr-gz" class="form-control" type="number" step="0.01" placeholder="g" value="${r?.shockMaxGZ??''}">
+              <input id="fdd-sr-gz" class="form-control" type="number" min="0" step="0.01" placeholder="g" value="${r?.shockMaxGZ??''}">
             </div>
             <div class="form-group">
               <label for="fdd-sr-limit" class="form-label">Alarm Limit (g)</label>
-              <input id="fdd-sr-limit" class="form-control" type="number" step="0.1" value="${r?.shockAlarmLimitG ?? 3.0}">
+              <input id="fdd-sr-limit" class="form-control" type="number" min="0.5" max="10" step="0.1" value="${r?.shockAlarmLimitG ?? 3.0}">
             </div>
           </div>
           <p class="csp-style-e5f5900bfd">CIGRE TB 722 recommended limit: 3.0 g. Values above limit require engineering review.</p>
@@ -387,6 +395,10 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
         <div class="card csp-style-e0e4d994e7">
           <div class="csp-style-4dbd1137f9">⚡ CFT Insulation Resistance (Factory Cold)</div>
           <div class="csp-style-d151051492">
+            <div class="form-group">
+              <label for="fdd-dp-date">Dew Point Measurement Date</label>
+              <input id="fdd-dp-date" type="date" value="${(r?.dewPointMeasurementDate || '').slice(0,10)}">
+            </div>
             <div class="form-group">
               <label for="fdd-ir-hve" class="form-label">HV to Earth (GΩ)</label>
               <input id="fdd-ir-hve" class="form-control" type="number" step="0.01" placeholder="GΩ" value="${r?.cftIrHvE??''}">
@@ -424,9 +436,9 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
               <span class="csp-style-f905b54c54">Criterion: ≤ −25 °C</span>
             </div>
             <div class="form-group">
-              <label for="fdd-pres" class="form-label">Positive Pressure (kPa)</label>
-              <input id="fdd-pres" class="form-control" type="number" step="0.1" placeholder="e.g. 5" value="${r?.dryAirPressureKpa??''}">
-              <span class="csp-style-f905b54c54">Criterion: > 0 kPa (positive)</span>
+              <label for="fdd-pres" class="form-label">Internal Pressure (PSI)</label>
+              <input id="fdd-pres" class="form-control" type="number" step="any" min="0" value="${r?.internalPressurePsi ?? (r?.dryAirPressureKpa != null ? Number((r.dryAirPressureKpa / 6.894757293).toFixed(5)) : '')}">
+              <span class="csp-style-f905b54c54">Positive pressure for a gas-filled tank</span>
             </div>
             <div class="form-group">
               <label for="fdd-medium" class="form-label">Medium</label>
@@ -439,6 +451,14 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
           </div>
         </div>
 
+        <div class="card">
+          <div class="form-section-title">Dispatch dimensions and quantities</div>
+          <div class="form-row">
+            ${[['lengthM','Length (m)'],['widthM','Width (m)'],['heightM','Height (m)'],['weightT','Weight (t)'],['oilVolumeL','Oil Volume Dispatched (L)']].map(([key,label]) => `
+              <div class="form-group"><label for="fdd-${key}">${label}</label>
+              <input id="fdd-${key}" type="number" min="0" step="any" value="${r?.[key] ?? ''}"></div>`).join('')}
+          </div>
+        </div>
         <!-- Enroute pressure readings (R1 review, Section 02) -->
         <div class="card csp-style-e0e4d994e7">
           <div class="csp-style-ae8face00b">
@@ -451,7 +471,7 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
             again immediately after.
           </p>
           <div id="fdd-enroute-rows">
-            ${(r?.enrouteReadings || []).map(er => _enrouteRowHtml(er)).join('')}
+            ${(r?.enrouteReadings || []).map((er, index) => _enrouteRowHtml(er, index)).join('')}
           </div>
         </div>
 
@@ -460,7 +480,7 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
           <textarea id="fdd-notes" class="form-control" rows="2">${r?.notes||''}</textarea>
         </div>
 
-        <input type="hidden" id="fdd-edit-id" value="${r?.id||''}">
+        <input type="hidden" id="fdd-edit-id" value="${esc(r?.id || '')}">
         <div class="csp-style-762966ae72">
           <button type="button" class="btn btn-ghost" data-csp-onclick="${sealDelegatedAction`Modal.close()`}">Cancel</button>
           <button type="submit" class="btn btn-primary">${isEdit ? 'Save Changes' : 'Save Record'}</button>
@@ -469,14 +489,15 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
   }
 
   /* R1 review: one editable en-route reading row */
-  function _enrouteRowHtml(er = {}) {
+  function _enrouteRowHtml(er = {}, index = -1) {
     return `
-      <div class="fdd-er-row csp-style-1e51b21ef8">
+      <div class="fdd-er-row csp-style-1e51b21ef8" data-original-index="${index}">
         <input class="form-control er-dt"    type="datetime-local" title="Date & time" value="${_toLocalInput(er.datetime)}">
         <input class="form-control er-day"   type="number" step="any" min="0" placeholder="km today"      title="Distance travelled this day (km)" value="${er.distanceDayKm ?? ''}">
         <input class="form-control er-cum"   type="number" step="any" min="0" placeholder="km cumulative" title="Cumulative distance (km)"          value="${er.distanceCumKm ?? ''}">
-        <input class="form-control er-press" type="number" step="any"          placeholder="kPa"          title="Pressure value (kPa)"              value="${er.pressureKpa ?? ''}">
-        <input class="form-control er-photo" type="text"                       placeholder="Photo ref."   title="Photographic record reference"     value="${er.photoRef || ''}">
+        <input class="form-control er-press" type="number" step="0.1" min="2" max="7" placeholder="PSI" title="En-route pressure must be 2–7 PSI, to one decimal place" value="${er.pressurePsi ?? (er.pressureKpa != null ? Number((er.pressureKpa / 6.894757293).toFixed(1)) : '')}">
+        <input class="form-control er-photo" type="text" placeholder="Photo ref." title="Photographic record reference" value="${esc(er.photoRef || '')}">
+        <input class="er-file" type="file" accept="image/jpeg,image/png" aria-label="Pressure reading photo">
         <button type="button" class="btn btn-ghost btn-sm" title="Remove" data-csp-onclick="${sealDelegatedAction`this.closest('.fdd-er-row').remove()`}">✕</button>
       </div>`;
   }
@@ -491,7 +512,8 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
     document.querySelectorAll('[data-multimodal]').forEach(el => { el.style.display = isMulti ? '' : 'none'; });
   }
 
-  function save() {
+  async function save() {
+    if (!_canWrite()) { toast('Permission denied', 'error'); return; }
     const me = Auth.currentUser();
     if (!me) return;
 
@@ -502,6 +524,27 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
     const refno = v('fdd-refno');
     const dispDate = v('fdd-dispdate');
     if (!tid || !refno || !dispDate) { toast('Transformer, Dispatch Ref No., and Dispatch Date are required.', 'error'); return; }
+    if (!Transformers.find(tid)) { toast('Select an existing transformer', 'error'); return; }
+    if (['fdd-sr-gx','fdd-sr-gy','fdd-sr-gz'].some(id => n(id) != null && n(id) > (n('fdd-sr-limit') ?? 3))) {
+      toast('Shock exceeds the alarm threshold. Arrange an inspection.', 'warning');
+    }
+    if (v('fdd-transport-type') === 'MULTI_MODAL' && !v('fdd-mode-chain')) {
+      toast('Select the multimodal route chain.', 'error'); return;
+    }
+    if (!document.getElementById('fdd-form')?.reportValidity()) return;
+    const rows = [...document.querySelectorAll('#fdd-enroute-rows .fdd-er-row')];
+    const original = FDD.find(v('fdd-edit-id'))?.enrouteReadings || [];
+    const evidence = new Map();
+    try {
+      for (const row of rows) {
+        const file = row.querySelector('.er-file')?.files?.[0];
+        if (file && !['image/jpeg','image/png'].includes(file.type)) throw new Error('Select a JPEG or PNG photo');
+        const previous = original[Number(row.dataset.originalIndex)];
+        const attachment = file ? await Attachments.read(file) : null;
+        evidence.set(row, attachment ? { photoData: attachment.dataUrl, filename: attachment.name } :
+          { photoData: previous?.photoData || null, filename: previous?.filename || null });
+      }
+    } catch (error) { toast(error.message || 'Unable to read photo', 'error'); return; }
 
     const data = {
       transformerId:      tid,
@@ -509,6 +552,12 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
       dispatchDate:       dispDate ? new Date(dispDate).toISOString() : null,
       loadingDatetime:    v('fdd-loaddt') ? new Date(v('fdd-loaddt')).toISOString() : null,
       dispatchedBy:       v('fdd-by'),
+      factorySerialNo:     v('fdd-factory-sr'),
+      dispatchDatetime:    v('fdd-dispdt') || null,
+      dewPointMeasurementDate: v('fdd-dp-date'),
+      internalPressurePsi: n('fdd-pres'),
+      lengthM: n('fdd-lengthM'), widthM: n('fdd-widthM'), heightM: n('fdd-heightM'),
+      weightT: n('fdd-weightT'), oilVolumeL: n('fdd-oilVolumeL'),
       consignmentGroup:   v('fdd-group'),
       // Transportation (R1 review)
       transportType:        v('fdd-transport-type') || 'SINGLE_MODE',
@@ -516,16 +565,17 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
       shockReadingLocations: n('fdd-sr-locs'),
       sfraReadingLocations:  n('fdd-sfra-locs'),
       // En-route pressure readings (R1 review)
-      enrouteReadings: [...document.querySelectorAll('#fdd-enroute-rows .fdd-er-row')].map(row => {
+      enrouteReadings: rows.map(row => {
         const num = sel => { const x = parseFloat(row.querySelector(sel).value); return isNaN(x) ? null : x; };
         return {
+          ...evidence.get(row),
           datetime:      row.querySelector('.er-dt').value ? new Date(row.querySelector('.er-dt').value).toISOString() : null,
           distanceDayKm: num('.er-day'),
           distanceCumKm: num('.er-cum'),
-          pressureKpa:   num('.er-press'),
+          pressurePsi:   num('.er-press'),
           photoRef:      row.querySelector('.er-photo').value.trim() || null,
         };
-      }).filter(er => er.datetime || er.distanceDayKm !== null || er.distanceCumKm !== null || er.pressureKpa !== null || er.photoRef),
+      }).filter(er => er.datetime || er.distanceDayKm !== null || er.distanceCumKm !== null || er.pressurePsi !== null || er.photoRef || er.photoData),
       // Shock recorder
       shockRecorderSerial: v('fdd-sr-serial'),
       shockRecorderStart:  v('fdd-sr-start') ? new Date(v('fdd-sr-start')).toISOString() : null,
@@ -542,7 +592,7 @@ const ViewDispatchData = globalThis.ViewDispatchData = (() => {
       cftTestDatetime:    v('fdd-ir-dt') ? new Date(v('fdd-ir-dt')).toISOString() : null,
       // Dry air
       dryAirDewPointC:    n('fdd-dp'),
-      dryAirPressureKpa:  n('fdd-pres'),
+      dryAirPressureKpa:  n('fdd-pres') == null ? null : n('fdd-pres') * 6.894757293,
       dryAirMedium:       v('fdd-medium') || 'DRY_AIR',
       notes:              v('fdd-notes'),
     };

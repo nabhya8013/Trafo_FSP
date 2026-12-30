@@ -100,9 +100,20 @@ try {
   await page.getByRole('link', { name: 'Documents', exact: true }).click();
   await page.getByRole('button', { name: 'Add Document' }).click();
   await page.getByRole('textbox', { name: 'Title *' }).fill('QA  Document <b>literal</b>');
+  const fileBytes = Buffer.from('Phase 5 document upload regression\n');
+  await page.locator('#doc-f-file').setInputFiles({
+    name: 'qa-document.txt', mimeType: 'text/plain', buffer: fileBytes
+  });
   await page.getByRole('button', { name: 'Register Document' }).click();
   const document = await findRemote('records/documents', x => x.payload?.title === 'QA  Document <b>literal</b>');
   assert.equal(document.status, 'DRAFT');
+  const attachments = await context.request.get(api + '/api/v1/attachments?owner_type=documents&owner_id=' + document.id);
+  assert(attachments.ok(), 'Could not list document attachments');
+  const uploaded = (await attachments.json()).items.find(a => a.filename === 'qa-document.txt');
+  assert(uploaded, 'Document file was not uploaded');
+  const downloaded = await context.request.get(api + '/api/v1/attachments/' + uploaded.id + '/download');
+  assert(downloaded.ok(), 'Could not download document attachment');
+  assert.deepEqual(await downloaded.body(), fileBytes);
   const cell = page.getByRole('cell', { name: /QA Document/ });
   assert.equal(await cell.locator('b').count(), 0);
   await page.reload();

@@ -563,6 +563,7 @@ const ViewRiskAssessment = globalThis.ViewRiskAssessment = (() => {
     if (!Auth.can(['ADMIN', 'SERVICE_MANAGER'])) { toast('Insufficient permissions', 'danger'); return; }
     const ra = DB.find('riskAssessments', raId);
     if (!ra) return;
+    if (!Auth.can(['ADMIN','SAFETY_OFFICER','SERVICE_MANAGER'])) { toast('Permission denied', 'danger'); return; }
     if (ra.status !== 'DRAFT') { toast('Only DRAFT RAs can be approved', 'danger'); return; }
     if (!(ra.hazards || []).length) { toast('Add at least one hazard before approving', 'danger'); return; }
     if (Auth.wrote(ra)) { toast('Someone other than the author must approve this', 'error'); return; }
@@ -585,6 +586,7 @@ const ViewRiskAssessment = globalThis.ViewRiskAssessment = (() => {
 
   /* ── Activate ────────────────────────────────────────────────────────── */
   function activateRA(raId) {
+    if (!Auth.canDo('manageSafety')) { toast('Permission denied', 'danger'); return; }
     const ra = DB.find('riskAssessments', raId);
     if (!ra) return;
     if (ra.status !== 'APPROVED') { toast('RA must be APPROVED before activating', 'danger'); return; }

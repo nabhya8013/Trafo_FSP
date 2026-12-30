@@ -258,7 +258,7 @@ const ViewSubstation = globalThis.ViewSubstation = (() => {
       // Bay label
       elements += `
         <text x="${cx}" y="${SVG_H - 28}" text-anchor="middle"
-          font-size="9" font-weight="600" fill="var(--color-text)">${bay.bayId}</text>
+          font-size="9" font-weight="600" fill="var(--color-text)">${esc(bay.bayId)}</text>
         <text x="${cx}" y="${SVG_H - 16}" text-anchor="middle"
           font-size="8" fill="var(--color-text-muted)"
           >${esc((bay.bayName || '').slice(0, 10))}${(bay.bayName || '').length > 10 ? '…' : ''}</text>
@@ -782,70 +782,83 @@ const ViewSubstation = globalThis.ViewSubstation = (() => {
     const bay          = _allBays().find(b => b.id === bayId);
     if (!bay) { toast('Bay not found', 'danger'); return; }
     const transformers = Transformers.all();
-    Modal.open(`Edit Bay — ${bay.bayId}`, _bayFormHtml(bay, bay.projectId, transformers), 'lg');
+    Modal.open(`Edit Bay — ${esc(bay.bayId)}`, _bayFormHtml(bay, bay.projectId, transformers), 'lg');
     document.getElementById('sub-bay-form').addEventListener('submit', e => {
       e.preventDefault();
       updateBay(bayId, new FormData(e.target), bay.projectId);
     });
   }
 
-  /* ── Create ──────────────────────────────────────────────────────────── */
-
-  function createBay(formData, projectId) {
-    const u         = Auth.currentUser();
-    const equipment = _collectEquipmentFromForm();
-
-    const record = {
-      id:                  uid(),
-      bayId:             _nextCode(),
-      projectId,
-      bayName:             formData.get('bayName'),
-      bayType:             formData.get('bayType'),
-      voltageLevel_kV:     parseFloat(formData.get('voltageLevel_kV')) || null,
-      busbarSystem:        formData.get('busbarSystem'),
-      status:              formData.get('status'),
-      linkedTransformerId: formData.get('linkedTransformerId') || null,
-      installationDate:    formData.get('installationDate') || null,
-      equipmentList:       equipment,
-      notes:               formData.get('notes') || null,
-      createdAt:           now(),
-      updatedAt:           now(),
-    };
-
-    DB.insert('substationBays', record);
-    DB.audit(u.id, 'substationBays', record.id, 'CREATE', null, record);
-
-    Modal.close();
-    toast(`${record.bayId} added`, 'success');
-    render(projectId);
+  function validateBay(formData, projectId, currentId, equipment) {
+    const name = String(formData.get('bayName') || '').trim();
+    const rawVoltage = formData.get('voltageLevel_kV');
+    const voltage = Number(rawVoltage);
+    const date = formData.get('installationDate');
+    const transformerId = formData.get('linkedTransformerId');
+    const transformer = transformerId ? Transformers.find(transformerId) : null;
+    if (!Projects.find(projectId) || name.length < 2 || name.length > 150) {
+      toast('Select an existing project and enter a bay name', 'danger'); return false;
+    }
+    if (rawVoltage && (!Number.isFinite(voltage) || voltage <= 0)) {
+      toast('Voltage must be a positive number', 'danger'); return false;
+    }
+    if (date && (date < '1950-01-01' || date > new Date(Date.now() + 86400000).toISOString().slice(0, 10))) {
+      toast('Enter a valid installation date', 'danger'); return false;
+    }
+    if (transformerId && (!transformer || transformer.projectId !== projectId)) {
+      toast('Linked transformer must belong to this project', 'danger'); return false;
+    }
+    const tags = equipment.map(e => String(e.tag || '').trim().toLowerCase());
+    if (equipment.some(e => !e.type || !e.tag) || new Set(tags).size !== tags.length) {
+      toast('Each equipment row needs a unique tag and a type', 'danger'); return false;
+    }
+    const otherTags = DB.all('substationBays').filter(b => b.projectId === projectId && b.id !== currentId)
+      .flatMap(b => _parseEquipment(b).map(e => String(e.tag || '').trim().toLowerCase()));
+    if (tags.some(tag => otherTags.includes(tag))) {
+      toast('Equipment tags must be unique within the project', 'danger'); return false;
+    }
+    return true;
   }
 
-  /* ── Update ──────────────────────────────────────────────────────────── */
+  function saveBay(formData, projectId, bayId = null) {
+    const prev = bayId ? _allBays().find(b => b.id === bayId) : null;
+    if (bayId && !prev) return;
+    const parentId = prev ? prev.projectId : projectId;
+    const equipment = _collectEquipmentFromForm();
+    if (!validateBay(formData, parentId, bayId, equipment)) return;
+
+    const fields = {
+      bayName: String(formData.get('bayName')).trim(),
+      bayType: formData.get('bayType'),
+      voltageLevel_kV: Number(formData.get('voltageLevel_kV')) || null,
+      busbarSystem: formData.get('busbarSystem'),
+      status: formData.get('status'),
+      linkedTransformerId: formData.get('linkedTransformerId') || null,
+      installationDate: formData.get('installationDate') || null,
+      equipmentList: equipment,
+      notes: formData.get('notes') || null,
+      updatedAt: now(),
+    };
+    const actor = Auth.currentUser();
+    if (prev) {
+      DB.update('substationBays', bayId, fields);
+      DB.audit(actor.id, 'substationBays', bayId, 'UPDATE', prev, fields);
+    } else {
+      const record = { id: uid(), bayId: _nextCode(), projectId: parentId, ...fields, createdAt: now() };
+      DB.insert('substationBays', record);
+      DB.audit(actor.id, 'substationBays', record.id, 'CREATE', null, record);
+    }
+    Modal.close();
+    toast(prev ? 'Bay updated' : 'Bay added', 'success');
+    render(parentId);
+  }
+
+  function createBay(formData, projectId) {
+    saveBay(formData, projectId);
+  }
 
   function updateBay(bayId, formData, projectId) {
-    const u         = Auth.currentUser();
-    const prev      = _allBays().find(b => b.id === bayId);
-    const equipment = _collectEquipmentFromForm();
-
-    const patch = {
-      bayName:             formData.get('bayName'),
-      bayType:             formData.get('bayType'),
-      voltageLevel_kV:     parseFloat(formData.get('voltageLevel_kV')) || null,
-      busbarSystem:        formData.get('busbarSystem'),
-      status:              formData.get('status'),
-      linkedTransformerId: formData.get('linkedTransformerId') || null,
-      installationDate:    formData.get('installationDate') || null,
-      equipmentList:       equipment,
-      notes:               formData.get('notes') || null,
-      updatedAt:           now(),
-    };
-
-    DB.update('substationBays', bayId, patch);
-    DB.audit(u.id, 'substationBays', bayId, 'UPDATE', prev, patch);
-
-    Modal.close();
-    toast('Bay updated', 'success');
-    render(projectId);
+    saveBay(formData, projectId, bayId);
   }
 
   /* ── Delete ──────────────────────────────────────────────────────────── */
@@ -874,13 +887,13 @@ const ViewSubstation = globalThis.ViewSubstation = (() => {
       const linked = b.linkedTransformerId ? Transformers.find(b.linkedTransformerId) : null;
       return `
         <tr>
-          <td>${b.bayId}</td>
+          <td>${esc(b.bayId)}</td>
           <td>${esc(b.bayName || '—')}</td>
-          <td>${BAY_TYPE_LABELS[b.bayType] || b.bayType}</td>
+          <td>${esc(BAY_TYPE_LABELS[b.bayType] || b.bayType)}</td>
           <td>${b.voltageLevel_kV != null ? b.voltageLevel_kV + ' kV' : '—'}</td>
-          <td>${(b.busbarSystem || '').replace(/_/g, ' ')}</td>
-          <td>${(b.status || '').replace(/_/g, ' ')}</td>
-          <td>${linked ? linked.tagNumber : '—'}</td>
+          <td>${esc((b.busbarSystem || '').replace(/_/g, ' '))}</td>
+          <td>${esc((b.status || '').replace(/_/g, ' '))}</td>
+          <td>${esc(linked ? linked.tagNumber : '—')}</td>
           <td>${equip.length}</td>
           <td>${_fmtDate(b.installationDate)}</td>
         </tr>
@@ -900,11 +913,11 @@ const ViewSubstation = globalThis.ViewSubstation = (() => {
               <tbody>
                 ${equip.map(e => `
                   <tr>
-                    <td class="csp-style-ab45a90338">${e.tag || '—'}</td>
-                    <td class="csp-style-ab45a90338">${EQUIP_LABELS[e.type] || e.type || '—'}</td>
-                    <td class="csp-style-ab45a90338">${e.make || '—'}</td>
-                    <td class="csp-style-ab45a90338">${e.rating || '—'}</td>
-                    <td class="csp-style-ab45a90338">${(e.status || '').replace(/_/g,' ')}</td>
+                    <td class="csp-style-ab45a90338">${esc(e.tag || '—')}</td>
+                    <td class="csp-style-ab45a90338">${esc(EQUIP_LABELS[e.type] || e.type || '—')}</td>
+                    <td class="csp-style-ab45a90338">${esc(e.make || '—')}</td>
+                    <td class="csp-style-ab45a90338">${esc(e.rating || '—')}</td>
+                    <td class="csp-style-ab45a90338">${esc((e.status || '').replace(/_/g,' '))}</td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -922,7 +935,7 @@ const ViewSubstation = globalThis.ViewSubstation = (() => {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Substation Equipment Register — ${(p.title || p.projectCode || "Project")}</title>
+        <title>Substation Equipment Register — ${esc((p.title || p.projectCode || "Project"))}</title>
         <style>
           body  { font-family: Arial, sans-serif; font-size: 10pt; margin: 1.5cm; color: #111; }
           h1    { font-size: 13pt; margin-bottom: .2em; }
@@ -939,8 +952,8 @@ const ViewSubstation = globalThis.ViewSubstation = (() => {
       <body>
         <h1>Substation Equipment Register</h1>
         <div class="meta">
-          <div><span>Project:</span> <strong>${(p.title || p.projectCode || "Project")}</strong></div>
-          <div><span>Code:</span> ${p.projectCode || '—'}</div>
+          <div><span>Project:</span> <strong>${esc((p.title || p.projectCode || "Project"))}</strong></div>
+          <div><span>Code:</span> ${esc(p.projectCode || '—')}</div>
           <div><span>Total Bays:</span> ${bays.length}</div>
           <div><span>Energized:</span> ${bays.filter(b => b.status === 'ENERGIZED').length}</div>
           <div><span>Print Date:</span> ${new Date().toLocaleDateString('en-IN', { dateStyle: 'long' })}</div>

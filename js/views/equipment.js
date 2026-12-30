@@ -342,6 +342,20 @@ const ViewEquipment = globalThis.ViewEquipment = (() => {
     if (!name) { toast('Equipment name is required', 'error'); return; }
 
     const user = Auth.currentUser();
+    const serial = document.getElementById('eq-serial')?.value.trim() || '';
+    const purchase = document.getElementById('eq-purchase')?.value || '';
+    const cal = document.getElementById('eq-cal-due')?.value || '';
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    if (name.length < 2 || name.length > 150 || (serial && (serial.length < 2 || serial.length > 60))) {
+      toast('Check equipment name and serial number length', 'error'); return;
+    }
+    if ((purchase && (purchase < '1950-01-01' || purchase > tomorrow)) ||
+      (cal && (cal < '1950-01-01' || (purchase && cal <= purchase)))) {
+      toast('Check purchase and calibration dates', 'error'); return;
+    }
+    if (serial && DB.all('siteEquipment').some(e => String(e.serialNo || '').toLowerCase() === serial.toLowerCase())) {
+      toast('Serial number already exists', 'error'); return;
+    }
     const code = nextEquipmentCode();
 
     const record = {
@@ -406,7 +420,11 @@ const ViewEquipment = globalThis.ViewEquipment = (() => {
     const notes     = document.getElementById('co-notes')?.value.trim() || '';
     const user      = Auth.currentUser();
 
-    if (!projectId) { toast('Please select a project', 'error'); return; }
+    if (!eq || eq.status !== 'AVAILABLE') { toast('Equipment is not available', 'error'); return; }
+    if (eq.calibrationDue && eq.calibrationDue < new Date().toISOString().slice(0, 10)) {
+      toast('Calibration has expired. Log maintenance before checkout.', 'error'); return;
+    }
+    if (!projectId || !Projects.find(projectId)) { toast('Please select an existing project', 'error'); return; }
 
     const prev = { ...eq };
     DB.update('siteEquipment', equipmentId, {
