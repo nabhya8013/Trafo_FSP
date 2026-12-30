@@ -237,13 +237,15 @@ jobs:
           node --test phase5_acceptance/native_inventory.test.mjs
           node phase5_acceptance/run.mjs
 
-      - name: Generate Phase 5 coverage workbook
+      - name: Generate and test coverage workbooks
         if: always()
         run: |
           if [ -f artifacts/phase5/browser-evidence.jsonl ]; then
             python scripts/phase5_coverage.py --evidence artifacts/phase5/browser-evidence.jsonl --output artifacts/phase5/coverage.xlsx
           fi
           python -m unittest discover -s scripts -p phase5_coverage_test.py
+          python scripts/phase9_coverage.py "${RUNNER_TEMP}/coverage-phase9.xlsx"
+          python -m unittest discover -s scripts -p phase9_coverage_test.py -v
 
       - name: Upload Phase 5 evidence
         if: always()
