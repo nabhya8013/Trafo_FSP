@@ -185,6 +185,7 @@ jobs:
           node browser_sync_multidevice.mjs
           node browser_sync_roles.mjs
           node screen_workflow_browser_test.mjs
+          node phase6_browser_controls_test.mjs
           node account_switch_browser_test.mjs
           node login_mfa_browser_test.mjs
 

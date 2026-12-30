@@ -5,16 +5,14 @@ import os
 from hashlib import sha256
 import smtplib
 from pathlib import Path
-from typing import Annotated
 from secrets import token_urlsafe
 from uuid import uuid4
 from argon2 import PasswordHasher
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import AfterValidator, BaseModel, Field
-from sqlalchemy import select, text
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from . import access, attachments
@@ -26,7 +24,7 @@ from .intelligence import RULE_SET_VERSION, decision, validate_project, validate
 from .approval_rules import (WORKFLOWS, authenticated_review, canonical_status, changed_fields, deletion_blocked, is_approval, may_update,
                              needs_release_gate, record_authors, status_key)
 from .record_validation import validate_record
-from .record_fields import InvalidRecordField, normalize_record_body, normalize_sync_data, readable_json
+from .record_fields import InvalidRecordField, normalize_record_body, normalize_sync_data
 from .record_registry import RECORD_TYPES, RELEASE_REQUIRES_TRANSFORMER
 from .record_schemas import validate_payload
 from .policy import GRANTABLE_ROLES, PROJECT_WRITE_ROLES, TRANSFORMER_WRITE_ROLES, can_write_type, has_role
@@ -65,98 +63,14 @@ async def security_middleware(request: Request, call_next):
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
 
-JsonObject = Annotated[dict, AfterValidator(readable_json)]
-class Credentials(BaseModel):
-    email: str
-    password: str
-    otp: str | None = Field(default=None, min_length=6, max_length=6)
-class PasswordChange(BaseModel):
-    current_password: str = Field(min_length=1, max_length=256)
-    new_password: str = Field(min_length=12, max_length=256)
-class AccountDeactivate(BaseModel):
-    current_password: str = Field(min_length=1, max_length=256)
-class MfaEnroll(BaseModel):
-    current_password: str = Field(min_length=1, max_length=256)
-    otp: str | None = Field(default=None, max_length=16)
-class MfaDisable(BaseModel):
-    current_password: str = Field(min_length=1, max_length=256)
-    otp: str = Field(max_length=16)
-class MfaVerify(BaseModel):
-    otp: str = Field(max_length=16)
-class PasswordResetRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=320)
-class PasswordReset(BaseModel):
-    token: str = Field(min_length=20, max_length=256)
-    new_password: str = Field(min_length=12, max_length=256)
-class EmailVerification(BaseModel):
-    token: str = Field(min_length=20, max_length=256)
-class ManagedUserInput(BaseModel):
-    email: str = Field(min_length=3, max_length=320)
-    display_name: str = Field(min_length=1, max_length=200)
-    role: str = Field(default="VIEWER", pattern="^(VIEWER|FIELD_ENGINEER|QA_INSPECTOR|MANUFACTURER_ENGINEER|PROJECT_MANAGER|SERVICE_MANAGER|PLANT_HEAD|SAFETY_OFFICER|CUSTOMER_REP|THIRD_PARTY_INSPECTOR)$")
-class ManagedUserRoleInput(BaseModel):
-    role: str = Field(pattern="^(VIEWER|FIELD_ENGINEER|QA_INSPECTOR|MANUFACTURER_ENGINEER|PROJECT_MANAGER|SERVICE_MANAGER|PLANT_HEAD|SAFETY_OFFICER|CUSTOMER_REP|THIRD_PARTY_INSPECTOR)$")
-class ManagedUserExtraRolesInput(BaseModel):
-    role: str = Field(pattern="^(VIEWER|FIELD_ENGINEER|QA_INSPECTOR|MANUFACTURER_ENGINEER|PROJECT_MANAGER|SERVICE_MANAGER|PLANT_HEAD|SAFETY_OFFICER|CUSTOMER_REP|THIRD_PARTY_INSPECTOR)$")
-    roles: list[str] = Field(max_length=10)
-class ManagedUserAssignmentInput(BaseModel):
-    transformer_id: str | None = Field(max_length=36)
-class ProjectInput(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    status: str = "ACTIVE"
-    payload: JsonObject = {}
-    override_confirmations: int = Field(default=0, ge=0, le=2)
-    override_reason: str | None = Field(default=None, max_length=500)
-class ProjectPatch(BaseModel):
-    name: str | None = None
-    status: str | None = None
-    payload: JsonObject | None = None
-    base_version: int | None = None
-    override_confirmations: int = Field(default=0, ge=0, le=2)
-    override_reason: str | None = Field(default=None, max_length=500)
-class TransformerInput(BaseModel):
-    tag: str = Field(min_length=1, max_length=120)
-    project_id: str | None = None
-    status: str = "PLANNED"
-    payload: JsonObject = {}
-    override_confirmations: int = Field(default=0, ge=0, le=2)
-    override_reason: str | None = Field(default=None, max_length=500)
-class TransformerPatch(BaseModel):
-    tag: str | None = None
-    project_id: str | None = None
-    status: str | None = None
-    payload: JsonObject | None = None
-    base_version: int | None = None
-    override_confirmations: int = Field(default=0, ge=0, le=2)
-    override_reason: str | None = Field(default=None, max_length=500)
-class RecordInput(BaseModel):
-    id: str | None = Field(default=None, max_length=36)
-    record_type: str
-    transformer_id: str | None = None
-    project_id: str | None = None
-    status: str | None = None
-    payload: JsonObject = {}
-class RecordPatch(BaseModel):
-    status: str | None = None
-    payload: JsonObject | None = None
-    transformer_id: str | None = None
-    project_id: str | None = None
-    base_version: int = Field(ge=1)
-class DeleteInput(BaseModel):
-    base_version: int | None = Field(default=None, ge=1)
-class SyncItem(BaseModel):
-    operation_id: str = Field(min_length=1, max_length=120)
-    device_id: str = Field(min_length=1, max_length=120)
-    entity_type: str = Field(min_length=1, max_length=80)
-    entity_id: str = Field(min_length=1, max_length=36)
-    kind: str = Field(default="update", pattern="^(create|update|delete)$")
-    base_version: int | None = Field(default=None, ge=1)
-    data: JsonObject = {}
-class SyncBatch(BaseModel):
-    operations: list[SyncItem] = Field(max_length=50)
+from .request_auth import auth, fail, role, write_auth
+from .request_models import (
+    AccountDeactivate, Credentials, DeleteInput, EmailVerification, ManagedUserAssignmentInput,
+    ManagedUserExtraRolesInput, ManagedUserInput, ManagedUserRoleInput, MfaDisable, MfaEnroll,
+    MfaVerify, PasswordChange, PasswordReset, PasswordResetRequest, ProjectInput, ProjectPatch,
+    RecordInput, RecordPatch, SyncBatch, TransformerInput, TransformerPatch,
+)
 
-def fail(status, code, message, details=None):
-    raise HTTPException(status, {"code": code, "message": message, "details": details or {}, "request_id": str(uuid4())})
 def dump(obj):
     out = {}
     for c in obj.__table__.columns:
@@ -321,32 +235,6 @@ def reauthenticate(db: DBSession, ident, password: str, otp: str | None = None, 
         record_rate_limit(db, rate)
         fail(422, "INVALID_MFA_CODE", "A valid, unused authenticator code is required")
     db.delete(rate)
-def auth(request: Request, db: DBSession = Depends(get_db)):
-    sid = request.cookies.get(settings.session_cookie)
-    s = db.get(Session, sid) if sid else None
-    expires = s.expires_at.replace(tzinfo=utcnow().tzinfo) if s and s.expires_at.tzinfo is None else (s.expires_at if s else None)
-    if not s or s.revoked_at or expires <= utcnow(): fail(401, "AUTH_REQUIRED", "Login required")
-    user, tenant = db.get(User, s.user_id), db.get(Tenant, s.tenant_id)
-    membership = db.scalar(select(TenantMembership).where(TenantMembership.user_id == s.user_id, TenantMembership.tenant_id == s.tenant_id))
-    if not user or not user.is_active or not tenant or not membership: fail(401, "INVALID_SESSION", "Session is no longer valid")
-    if db.bind and db.bind.dialect.name == "postgresql":
-        db.execute(text("SELECT set_config('app.tenant_id', :tenant_id, true)"), {"tenant_id": tenant.id})
-    # A token of another session means the browser's cookie was replaced: the app
-    # would store this account's data under the account it still shows.
-    if request.headers.get("X-CSRF-Token", s.csrf_token) != s.csrf_token: fail(403, "CSRF_REQUIRED", "Missing or invalid CSRF token")
-    return {"session": s, "user": user, "tenant": tenant, "membership": membership}
-def write_auth(request: Request, ident=Depends(auth)):
-    if request.method in {"POST", "PATCH", "PUT", "DELETE"} and request.headers.get("X-CSRF-Token") != ident["session"].csrf_token: fail(403, "CSRF_REQUIRED", "Missing or invalid CSRF token")
-    return ident
-def role(*roles):
-    def dep(ident=Depends(write_auth)):
-        membership = ident["membership"]
-        # Only the primary administrator role can administer accounts.
-        allowed = has_role(membership.role, membership.extra_roles, set(roles))
-        if not allowed: fail(403, "FORBIDDEN", "Insufficient permission")
-        return ident
-    return dep
-
 @app.on_event("startup")
 def startup():
     if settings.app_env != "production":
@@ -1130,26 +1018,6 @@ def audit_events(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=
     rows = db.scalars(select(AuditEvent).where(AuditEvent.tenant_id == ident["tenant"].id).order_by(AuditEvent.created_at.desc(), AuditEvent.id).offset(offset).limit(limit + 1)).all()
     return {"items": [access.audit_view(ident, dump(x)) for x in rows[:limit]], "next_cursor": str(offset + limit) if len(rows) > limit else None}
 
-@app.post("/api/v1/attachments/init")
-def attachment_init(owner_type: str, owner_id: str, filename: str, mime_type: str, bytes: int, sha256_hex: str, ident=Depends(write_auth), db: DBSession=Depends(get_db)):
-    return attachments.init_attachment(db, ident, owner_type, owner_id, filename, mime_type, bytes, sha256_hex)
+from .attachment_routes import router as attachment_router
 
-@app.get("/api/v1/attachments")
-def attachment_list(owner_type: str, owner_id: str, ident=Depends(auth), db: DBSession=Depends(get_db)):
-    return attachments.list_attachments(db, ident, owner_type, owner_id)
-
-# The body is read by hand: a File(...) parameter would be parsed, without a
-# size limit, before the caller is authenticated.
-@app.post("/api/v1/attachments/{attachment_id}/upload", openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {
-    "schema": {"type": "object", "required": ["file"], "properties": {"file": {"type": "string", "format": "binary"}}}}}}})
-async def attachment_upload(attachment_id: str, request: Request, ident=Depends(write_auth), db: DBSession=Depends(get_db)):
-    data, content_type = await attachments.read_upload(request)
-    return await run_in_threadpool(attachments.store_upload, db, ident, attachment_id, data, content_type)
-
-@app.get("/api/v1/attachments/{attachment_id}/download")
-def attachment_download(attachment_id: str, ident=Depends(auth), db: DBSession=Depends(get_db)):
-    return attachments.download_attachment(db, ident, attachment_id)
-
-@app.delete("/api/v1/attachments/{attachment_id}")
-def attachment_delete(attachment_id: str, ident=Depends(write_auth), db: DBSession=Depends(get_db)):
-    return attachments.delete_attachment(db, ident, attachment_id)
+app.include_router(attachment_router)

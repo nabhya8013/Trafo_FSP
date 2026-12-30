@@ -50,6 +50,7 @@ const context = {
   setTimeout,
 };
 runInNewContext(readFileSync(new URL('./js/record-registry.js', import.meta.url), 'utf8') +
+  readFileSync(new URL('./js/views/sync-payload.js', import.meta.url), 'utf8') + '\n' +
   readFileSync(new URL('./js/views/sync.js', import.meta.url), 'utf8') + '\nthis.queue = ViewSync;', context);
 context.queue.enqueue('projects', 'create', { id: 'project-1', name: 'Project Alpha' });
 await context.queue.triggerSync();
