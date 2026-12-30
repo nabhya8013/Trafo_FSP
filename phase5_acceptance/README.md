@@ -1,7 +1,9 @@
 # Phase 5 browser evidence
 
 The runner creates a uniquely named disposable PostgreSQL database for each
-group, starts a local API and Chromium, and drops that database after the group.
+group, runs at most two local API and Chromium pairs concurrently, and drops
+each database after its group. All groups still run and evidence is collected
+in the original group order.
 It requires a `phase5_test_` URL and permission to create databases. The supplied
 database is never modified. Individual group runs require an empty test database
 and refuse databases containing tables. Never supply production credentials.
