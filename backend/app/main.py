@@ -5,7 +5,9 @@ import os
 from hashlib import sha256
 import smtplib
 from pathlib import Path
+from random import uniform
 from secrets import token_urlsafe
+from time import sleep
 from uuid import uuid4
 from argon2 import PasswordHasher
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -13,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session as DBSession
 from . import access, attachments
 from .config import get_settings
@@ -840,7 +842,29 @@ def override_vacuum_result(record_id: str, body: VacuumOverrideInput, ident=Depe
 
 
 @app.post("/api/v1/sync/push")
-def sync_push(batch: SyncBatch, ident=Depends(write_auth), db: DBSession = Depends(get_db)):
+def sync_push(batch: SyncBatch, request: Request, ident=Depends(write_auth), db: DBSession = Depends(get_db)):
+    tenant_id = ident["tenant"].id
+    for attempt in range(3):
+        try:
+            if attempt:
+                # Rollback clears tenant scope. Reauthenticate for the new transaction.
+                ident = write_auth(request, auth(request, db))
+                if ident["tenant"].id != tenant_id:
+                    fail(401, "INVALID_SESSION", "Session tenant changed")
+            return _sync_push_once(batch.model_copy(deep=True), ident, db)
+        except DBAPIError as exc:
+            code = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+            if code not in {"40P01", "40001"}:
+                raise
+            db.rollback()
+            if attempt == 2:
+                raise HTTPException(503, {"code": "SYNC_RETRY_REQUIRED", "message": "Sync is busy. Retry this batch."},
+                                    headers={"Retry-After": "1"}) from exc
+            logger.warning("Retrying sync transaction after PostgreSQL %s (attempt %d)", code, attempt + 1)
+            sleep(uniform(0.025, 0.075) * (2 ** attempt))
+
+
+def _sync_push_once(batch: SyncBatch, ident: dict, db: DBSession):
     out = []
     tenant_id = ident["tenant"].id
     membership = ident["membership"]
