@@ -8,6 +8,7 @@ import logging
 import tempfile
 from hashlib import sha256
 from pathlib import Path
+from time import sleep
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
@@ -163,13 +164,17 @@ def write_atomically(path: Path, data: bytes):
             target.write(data)
             target.flush()
             os.fsync(target.fileno())
-        try:
-            os.replace(temporary, path)
-        except PermissionError:
-            # Windows refuses to replace an open file. A duplicate upload has
-            # already stored these exact bytes, so there is nothing left to do.
-            if not path.is_file() or path.read_bytes() != data:
-                raise
+        for attempt in range(6):
+            try:
+                if path.is_file() and path.read_bytes() == data:
+                    return
+                os.replace(temporary, path)
+                return
+            except PermissionError:
+                # Windows can briefly deny both reads and replacements during duplicate uploads.
+                if attempt == 5:
+                    raise
+                sleep(0.01 * (attempt + 1))
     finally:
         Path(temporary).unlink(missing_ok=True)
 
