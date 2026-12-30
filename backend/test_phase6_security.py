@@ -48,7 +48,7 @@ def test_foreign_resources_and_sync_are_not_accessible(site, request):
         control_id = control.json()["id"]
         operation = {"operation_id": "control-" + control_id, "device_id": "security",
                      "entity_type": "transformer", "entity_id": control_id,
-                     "kind": "update", "data": {"tag": "changed"}}
+                         "kind": "update", "base_version": 1, "data": {"tag": "changed"}}
         accepted = admin.post("/api/v1/sync/push", json={"operations": [operation]})
         assert accepted.status_code == 200, accepted.text
         assert accepted.json()["results"][0]["status"] == "accepted", accepted.text

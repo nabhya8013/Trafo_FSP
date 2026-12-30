@@ -44,7 +44,7 @@ const context = {
       { cursor: 1, entity_type: 'incident', entity_id: 'remote-1', kind: 'create', version: 1,
         data: { payload: { title: 'Project Alpha' } } },
       { cursor: 2, entity_type: 'project', entity_id: 'project-2', kind: 'create', version: 1,
-        data: { name: 'Remote name', status: 'ACTIVE', payload: { clientCode: 'P-1' } } },
+      data: { name: 'Remote name', status: 'ACTIVE', payload: { clientCode: 'P-1' } } },
     ], next_cursor: 2, has_more: false,
   }) },
   setTimeout,

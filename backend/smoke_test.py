@@ -186,7 +186,7 @@ with TestClient(app) as client:
     )
     assert transformer.status_code == 200, transformer.text
     assert transformer.json()["tag"] == f"SMOKE-TRF-{run_id}"
-    assert client.patch(f"/api/v1/transformers/{transformer.json()['id']}", json={"project_id":foreign_project_id}, headers={"X-CSRF-Token":csrf}).status_code == 404
+    assert client.patch(f"/api/v1/transformers/{transformer.json()['id']}", json={"project_id":foreign_project_id, "base_version":1}, headers={"X-CSRF-Token":csrf}).status_code == 404
     india_bad = {"tag": f"INDIA-BAD-{run_id}", "payload": {"countryOfOrigin": "India", "frequencyHz": 60, "mvaRating": 50, "kvPrimary": 220, "kvSecondary": 33}}
     checked = client.post("/api/v1/intelligence/validate/transformer", json=india_bad)
     assert checked.status_code == 200 and not checked.json()["allowed"] and any(f["code"] == "COUNTRY_FREQUENCY_MISMATCH" for f in checked.json()["findings"])

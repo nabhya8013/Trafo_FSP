@@ -74,6 +74,14 @@ jobs:
           python -c "import psycopg; db = psycopg.connect('postgresql://app_runtime:ci_password@127.0.0.1:5432/transformer_fsp', autocommit=True); db.execute('CREATE DATABASE phase3_test_ci'); db.close()"
           python phase3_pg_test.py
 
+      - name: Verify concurrent sync replay against PostgreSQL
+        working-directory: backend
+        env:
+          TFSP_SYNC_TEST_DATABASE_URL: postgresql+psycopg://app_runtime:ci_password@127.0.0.1:5432/sync_test_ci
+        run: |
+          python -c "import psycopg; db = psycopg.connect('postgresql://app_runtime:ci_password@127.0.0.1:5432/transformer_fsp', autocommit=True); db.execute('CREATE DATABASE sync_test_ci'); db.close()"
+          python -m pytest -q test_sync_concurrent.py
+
       - name: Verify Phase 4 PostgreSQL attachment lifecycle
         working-directory: backend
         env:
@@ -102,7 +110,7 @@ jobs:
           test_policy.py test_record_schemas.py test_registry_contract.py test_record_permissions.py
           test_approval_integrity.py test_screen_workflows.py test_read_scope.py test_mfa_reauth.py test_attachments.py test_file_scanner.py
           test_phase5_fields.py test_phase5_workflow_contracts.py
-          test_deviation_resubmission.py test_ptw_assignees.py
+          test_deviation_resubmission.py test_ptw_assignees.py test_write_parity.py test_sync_concurrent.py
 
       - name: Verify Phase 6 roles and approval segregation
         working-directory: backend
