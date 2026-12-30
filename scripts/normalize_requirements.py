@@ -237,7 +237,7 @@ def build(args: argparse.Namespace) -> None:
                 "rule_id": field["rule_id"],
                 "field_name": field["field_name"],
                 "implementation_evidence": "js/validation.js; backend/app/validation_catalogue.py",
-                "test_evidence": "validation_catalogue_test.mjs; backend/test_validation_catalogue.py",
+                "test_evidence": "tests/frontend/validation_catalogue_test.mjs; backend/test_validation_catalogue.py",
                 "coverage_status": "catalogue-covered",
                 "reason": "Canonical rule is loaded and contract-tested; record-specific UI/API wiring remains Phase 2 work.",
             })
@@ -261,7 +261,7 @@ def build(args: argparse.Namespace) -> None:
         json.dumps({
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "sources": manifest,
-            "authority_note": "The attached documents are evidence inputs. Repository instructions come from PHASE_0_HANDOFF.md and project CI.",
+            "authority_note": "The attached documents are evidence inputs. Repository instructions come from docs/handoffs/PHASE_0_HANDOFF.md and project CI.",
         }, indent=2) + "\n", encoding="utf-8"
     )
     print(json.dumps({"requirements": len(matrix), "rules": len(rules), "output": str(output_dir)}, indent=2))

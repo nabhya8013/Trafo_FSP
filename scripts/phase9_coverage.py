@@ -110,11 +110,11 @@ Notifications|notifications|notifications"""
 ALIASES = {"Receipt Insp.": "Receipt Inspection", "Foundation Chk": "Foundation Check",
            "Device IR Chk": "Device IR Check", "Protection Stgs.": "Protection Settings"}
 HANDOFFS = {
-    "Protection Stgs.": ("PHASE_6_HANDOFF.md; PHASE_7_HANDOFF.md", "Authenticated review and separate approval"),
-    "Documents": ("PHASE_6_HANDOFF.md; PHASE_7_HANDOFF.md", "Separate review, approval and resubmission"),
-    "Charging Gate": ("backend/test_phase6_approvals.py; PHASE_6_HANDOFF.md", "Incomplete checklist issuance"),
-    "Work Orders": ("backend/test_phase6_roles.py; PHASE_6_HANDOFF.md", "Work-order approval authority"),
-    "Audit Trail": ("PHASE_7_HANDOFF.md", "Filtered audit CSV, device local"),
+    "Protection Stgs.": ("docs/handoffs/PHASE_6_HANDOFF.md; docs/handoffs/PHASE_7_HANDOFF.md", "Authenticated review and separate approval"),
+    "Documents": ("docs/handoffs/PHASE_6_HANDOFF.md; docs/handoffs/PHASE_7_HANDOFF.md", "Separate review, approval and resubmission"),
+    "Charging Gate": ("backend/test_phase6_approvals.py; docs/handoffs/PHASE_6_HANDOFF.md", "Incomplete checklist issuance"),
+    "Work Orders": ("backend/test_phase6_roles.py; docs/handoffs/PHASE_6_HANDOFF.md", "Work-order approval authority"),
+    "Audit Trail": ("docs/handoffs/PHASE_7_HANDOFF.md", "Filtered audit CSV, device local"),
 }
 
 

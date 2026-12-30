@@ -28,5 +28,8 @@ for (const match of html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 for (const file of files) await cp(new URL(`../${file}`, import.meta.url), new URL(file, output));
-await cp(new URL('../js', import.meta.url), new URL('js', output), { recursive: true });
+await cp(new URL('../js', import.meta.url), new URL('js', output), {
+  recursive: true,
+  filter: source => !/(?:\.test|_test)\.mjs$/.test(source),
+});
 console.log('Frontend bundle ready in frontend-dist/');

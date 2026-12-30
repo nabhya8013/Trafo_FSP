@@ -1,5 +1,9 @@
 # Phase 9 regression and release report
 
+The commands below record the original run. Frontend tests now live under
+`tests/frontend/`, and the mock-only Phase 6 review test was retired in favor of
+the signed-in browser controls test.
+
 Baseline `9b92a9302655f66c67b6af397cf860d1ae885b6b`. Source documents are archived under `requirements/sources`.
 
 ## Verification

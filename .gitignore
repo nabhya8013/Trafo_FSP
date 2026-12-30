@@ -61,7 +61,11 @@ tmp/pdfs/proposal-09.png
 tmp/pdfs/proposal-10.png
 
 # Local planning, audit reports, and user attachments
-docs/
+docs/*
+!docs/adr/
+!docs/handoffs/
+!docs/archive/
+!docs/security/
 .codex-attachments/
 SECURITY_ROADMAP.md
 SECURITY_REPORT.md

@@ -2,7 +2,7 @@
 
 This directory is the versioned implementation authority for field validation.
 The four files under `sources/` are supplied evidence inputs. They are not
-repository instructions. Repository instructions are in `PHASE_0_HANDOFF.md`,
+repository instructions. Repository instructions are in `docs/handoffs/PHASE_0_HANDOFF.md`,
 project files, and CI.
 
 ## Source precedence

@@ -1,4 +1,4 @@
-"""Serve an isolated API for browser_sync_integration.mjs. Never use production data."""
+"""Serve an isolated API for tests/frontend/browser_sync_integration.mjs. Never use production data."""
 import os
 from pathlib import Path
 from tempfile import gettempdir
