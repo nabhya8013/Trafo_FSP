@@ -78,7 +78,7 @@ class Site:
         assigned = self.transformer_id if role == "CUSTOMER_REP" else None
         return Member(self.tenant_id, role, extra_roles or [], assigned)
 
-    def browser_record(self, record_type: str) -> tuple[str, dict]:
+    def browser_record(self, record_type: str, *, actor_id: str | None = None) -> tuple[str, dict]:
         """The flat record the browser queues, linked to this site's rows."""
         links = {"@project": self.project_id, "@transformer": self.transformer_id}
         entity_id = str(uuid4())
@@ -90,6 +90,10 @@ class Site:
             record = {key: value for key, value in record.items()
                       if key not in workflow.evidence and not key.startswith(("approved", "reviewed"))}
             record["status"] = workflow.initial[0]
+        if record_type in {"documents", "protectionSettings"}:
+            if not actor_id:
+                raise ValueError("A signed-in actor is required for a prepared record")
+            record["preparedById"] = actor_id
         if record_type == "envGates":  # the screen always adds an uncleared gate
             record.update(isCleared=False, clearedAt=None)
         if record_type == "signatures":

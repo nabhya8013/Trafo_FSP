@@ -17,7 +17,7 @@ from sqlalchemy import select
 from app.approval_rules import CHARGING_PREREQUISITES, CONTROLLED_TYPES, FIELD_RECORD_TYPES, WORKFLOWS, status_key
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import AuditEvent, Project, Record, Tenant, TenantMembership, Transformer, User
+from app.models import AuditEvent, ChangeLog, Project, Record, Tenant, TenantMembership, Transformer, User
 
 PASSWORD = "TestPassword-123!"
 ROLES = ["ADMIN", "ADMIN", "PROJECT_MANAGER", "SERVICE_MANAGER", "SERVICE_MANAGER", "PLANT_HEAD", "PLANT_HEAD",
@@ -160,10 +160,10 @@ LIFECYCLES = {
     "riskAssessments": ("qa", {"title": "Lift", "hazards": [{"id": "h1"}], "approvedById": None}, [
         ("sm", "APPROVED", {"approvedById": "@me", "approvedAt": NOW}), ("me", "ACTIVE", {}), ("me", "SUPERSEDED", {})]),
     "documents": ("me", {"title": "Procedure", "preparedById": "@me", "tags": None}, [
-        ("me", "UNDER_REVIEW", {}), ("ph", "APPROVED", {"reviewedById": "@qa", "approvedById": "@me", "issueDate": "2026-01-02"}),
+        ("me", "UNDER_REVIEW", {}), ("qa", "REVIEWED", {"reviewedById": "@me"}), ("ph", "APPROVED", {"approvedById": "@me", "issueDate": "2026-01-02"}),
         ("me", "SUPERSEDED", {})]),
     "protectionSettings": ("me", {"regCode": "PS-1", "preparedById": "@me", "ctRatioHV": "600/1"}, [
-        ("pm", "PENDING REVIEW", {"reviewedById": "@qa", "reviewedDate": "2026-01-01", "notes": None}),
+        ("pm", "PENDING REVIEW", {}), ("qa", "REVIEWED", {"reviewedById": "@me", "reviewedDate": "2026-01-01"}),
         ("ph", "APPROVED", {"approvedById": "@me", "approvedDate": "2026-01-02", "notes": "Checked"}),
         ("sm", "SUPERSEDED", {"notes": "Rev 2 issued"})]),
     "deviations": ("me", {"description": "Torque", "reportedById": "@me"}, [
@@ -224,8 +224,12 @@ def test_full_lifecycle_by_the_right_people(api, kind):
     assert row["status"] == LIFECYCLES[kind][2][-1][1]
     with SessionLocal() as db:
         events = db.scalars(select(AuditEvent).where(AuditEvent.entity_id == row["id"])).all()
-    trail = [(e.action, e.details["to"]) for e in events if e.action in {"record.approve", "record.transition"}]
+    trail = [(e.action, e.details["to"]) for e in events if e.action in {"record.approve", "record.transition", "record.review"}]
     assert {to for _, to in trail} == {status for _, status, _ in LIFECYCLES[kind][2]}
+    if kind in {"documents", "protectionSettings"}:
+        review = next(e for e in events if e.action == "record.review")
+        assert review.actor_id == api.world.ids["qa"]
+        assert review.details["to"] == "REVIEWED" and isinstance(review.details["version"], int)
     if kind in SELF_APPROVAL:
         assert ("record.approve", APPROVAL_STATUS[kind]) in trail
 
@@ -347,12 +351,15 @@ def test_nested_status_cannot_show_a_false_approval(api):
 
 
 def test_documents_need_a_separate_reviewer_and_the_real_approver(api):
-    row = walk(api, "documents", "APPROVED", stop_before=True)
-    refused(api.update("ph", row, "APPROVED", approvedById="@me"))
-    refused(api.update("ph", row, "APPROVED", approvedById="@me", reviewedById="@me", preparedById="@qa"))
-    refused(api.update("ph", row, "APPROVED", approvedById="@me", reviewedById="@me2", title="Changed"))
-    refused(api.update("ph", row, "APPROVED", approvedById="@ph2", reviewedById="@qa"))
-    refused(api.update("ph", row, title="Not the owner"), "NOT_OWNER")
+    row = walk(api, "documents", "REVIEWED", stop_before=True)
+    refused(api.update("ph", row, "APPROVED", approvedById="@me", reviewedById="@qa"))
+    refused(api.update("qa", row, "REVIEWED", reviewedById="@me2"), "INVALID_RECORD")
+    refused(api.update("me", row, "REVIEWED", reviewedById="@me"), "INVALID_RECORD")
+    row = ok(api.update("qa", row, "REVIEWED", reviewedById="@me"))
+    refused(api.update("ph", row, "APPROVED", approvedById="@ph2"))
+    refused(api.update("ph", row, "APPROVED", approvedById="@me", reviewedById="@me2"))
+    refused(api.update("ph", row, "APPROVED", approvedById="@me", title="Changed"))
+    ok(api.update("ph", row, "APPROVED", approvedById="@me"))
 
 
 @pytest.mark.parametrize("kind", sorted(WORKFLOWS))
@@ -597,9 +604,11 @@ def test_release_gate_covers_approvals_but_not_logs(api):
     for kind in ("dailyReports", "documents", "deviations"):
         who, payload, steps = LIFECYCLES[kind]
         row = ok(api.create(who, kind, WORKFLOWS[kind].initial[0], payload, api.world.unaccepted))
-        (first, status, fields), (approver, approved, approval) = steps[:2]
-        row = ok(api.update(first, row, status, **fields))
-        refused(api.update(approver, row, approved, **approval), "RELEASE_GATE_BLOCKED")
+        for actor, status, fields in steps:
+            if status == "APPROVED":
+                refused(api.update(actor, row, status, **fields), "RELEASE_GATE_BLOCKED")
+                break
+            row = ok(api.update(actor, row, status, **fields))
     for kind in ("oilTreatmentLogs", "transportationLogs", "vacuumLogs"):
         ok(api.create("me", kind, "COMPLETED", {"notes": "n"}, api.world.unaccepted))
 
@@ -610,3 +619,93 @@ def test_null_status_in_a_snapshot_means_unchanged(world):
     row = ok(api._push("me", {"entity_type": "deviations", "entity_id": row["id"], "kind": "update",
                               "base_version": 1, "data": {"status": None, "description": "e"}}))
     assert row["status"] == "OPEN" and row["payload"]["description"] == "e"
+
+
+@pytest.mark.parametrize("kind", ["documents", "protectionSettings"])
+def test_review_cannot_be_spoofed_across_write_paths(world, kind):
+    direct, sync = Api(world, "direct"), Api(world, "sync")
+    pending = LIFECYCLES[kind][2][0][1]
+    row = walk(direct, kind, "REVIEWED", stop_before=True)
+    assert row["status"] == pending
+    refused(sync.update("qa", row, "REVIEWED", reviewedById="@me2"), "INVALID_RECORD")
+    row = ok(sync.update("qa", row, "REVIEWED", reviewedById="@me"))
+    refused(direct.update("ph", row, "APPROVED", reviewedById="@me2", approvedById="@me",
+                          approvedDate="2026-01-02"), "NOT_OWNER")
+    row = ok(direct.update("ph", row, "APPROVED", approvedById="@me", approvedDate="2026-01-02"))
+    assert row["payload"]["reviewedById"] == world.ids["qa"]
+
+@pytest.mark.parametrize("kind", ["documents", "protectionSettings"])
+def test_content_author_cannot_review_even_after_another_user_created_it(world, kind):
+    api = Api(world, "direct")
+    initial = LIFECYCLES[kind][2][0][1]
+    row = walk(api, kind, initial, stop_before=True)
+    row = ok(api.update("admin", row, extraDetail="Edited by reviewer"))
+    row = ok(api.update("me", row, initial))
+    refused(api.update("admin", row, "REVIEWED", reviewedById="@me"), "INVALID_RECORD")
+    row = ok(api.update("qa", row, "REVIEWED", reviewedById="@me"))
+    ok(api.update("ph", row, "APPROVED", approvedById="@me", approvedDate="2026-01-02"))
+
+
+@pytest.mark.parametrize("kind", ["documents", "protectionSettings"])
+def test_review_is_invalidated_before_content_can_change(world, kind):
+    api = Api(world, "sync")
+    pending = LIFECYCLES[kind][2][0][1]
+    row = walk(api, kind, "REVIEWED")
+    refused(api.update("me", row, extraDetail="Changed after review"), "INVALID_RECORD")
+    refused(api.update("ph", row, "APPROVED", reviewedById="@ph", approvedById="@me"), "NOT_OWNER")
+    row = ok(api.update("me", row, pending, reviewedById=None, reviewedDate=None))
+    row = ok(api.update("me", row, extraDetail="Changed after review"))
+    refused(api.update("ph", row, "APPROVED", approvedById="@me"))
+    row = ok(api.update("qa", row, "REVIEWED", reviewedById="@me"))
+    ok(api.update("ph", row, "APPROVED", approvedById="@me", approvedDate="2026-01-02"))
+
+@pytest.mark.parametrize("kind", ["documents", "protectionSettings"])
+@pytest.mark.parametrize("mode", ["direct", "sync"])
+def test_legacy_reviewed_without_authenticated_history_cannot_be_approved(world, kind, mode):
+    api = Api(world, mode)
+    pending = LIFECYCLES[kind][2][0][1]
+    row = walk(api, kind, pending)
+    # Simulate an imported legacy row with an unverified reviewer claim.
+    with SessionLocal() as db:
+        legacy = db.get(Record, row["id"])
+        legacy.status = "REVIEWED"
+        legacy.payload = {**legacy.payload, "reviewedById": world.ids["qa"]}
+        db.commit()
+    row = {**row, "status": "REVIEWED", "payload": {**row["payload"], "reviewedById": world.ids["qa"]}}
+    refused(api.update("ph", row, "APPROVED", approvedById="@me", approvedDate="2026-01-02"), "INVALID_RECORD")
+
+
+@pytest.mark.parametrize("mode", ["direct", "sync"])
+def test_unknown_legacy_approved_status_cannot_reset_to_draft(world, mode):
+    api = Api(world, mode)
+    row = ok(api.create("so", "permit_to_work", "DRAFT", {"hazardType": ["HV"]}))
+    with SessionLocal() as db:
+        legacy = db.get(Record, row["id"])
+        legacy.status = "APPROVED"
+        db.commit()
+    row = {**row, "status": "APPROVED"}
+    refused(api.update("admin", row, "DRAFT"), "INVALID_RECORD")
+
+
+@pytest.mark.parametrize("kind", ["documents", "protectionSettings"])
+@pytest.mark.parametrize("mode", ["direct", "sync"])
+@pytest.mark.parametrize("wrong_proof", ["missing", "actor", "version"])
+def test_legacy_review_snapshot_requires_matching_authenticated_audit(world, kind, mode, wrong_proof):
+    api = Api(world, mode)
+    row = walk(api, kind, LIFECYCLES[kind][2][0][1])
+    reviewer = world.ids["qa"]
+    with SessionLocal() as db:
+        legacy = db.get(Record, row["id"])
+        legacy.status = "REVIEWED"
+        legacy.version += 1
+        legacy.payload = {**legacy.payload, "reviewedById": reviewer}
+        snapshot = {**row, "status": legacy.status, "version": legacy.version, "payload": legacy.payload}
+        db.add(ChangeLog(tenant_id=legacy.tenant_id, entity_type=kind, entity_id=legacy.id, kind="update",
+                         version=legacy.version, actor_id=reviewer, payload=snapshot))
+        if wrong_proof != "missing":
+            db.add(AuditEvent(tenant_id=legacy.tenant_id, entity_type=kind, entity_id=legacy.id,
+                              action="record.review", actor_id=world.ids["me2"] if wrong_proof == "actor" else reviewer,
+                              details={"to": "REVIEWED", "version": legacy.version + (wrong_proof == "version")},
+                              request_id=uuid4().hex))
+        db.commit()
+    refused(api.update("ph", snapshot, "APPROVED", approvedById="@me", approvedDate="2026-01-02"), "INVALID_RECORD")

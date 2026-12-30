@@ -38,7 +38,7 @@ const ViewProtectionSettings = globalThis.ViewProtectionSettings = (() => {
 
   /* ── Constants ───────────────────────────────────────────────────────── */
 
-  const STATUSES = ['DRAFT', 'PENDING REVIEW', 'APPROVED', 'SUPERSEDED'];
+  const STATUSES = ['DRAFT', 'PENDING REVIEW', 'REVIEWED', 'APPROVED', 'SUPERSEDED'];
 
   const CURVE_TYPES  = ['IEC', 'IEEE'];
   const CURVE_SHAPES = ['Standard Inverse', 'Very Inverse', 'Extremely Inverse', 'Long Time Inverse'];
@@ -286,7 +286,7 @@ const ViewProtectionSettings = globalThis.ViewProtectionSettings = (() => {
         </div>
         <div class="page-actions">
           <button class="btn btn-secondary" data-csp-onclick="${sealDelegatedAction`window.print()`}">Print Register</button>
-          ${Auth.canDo('manageProjects') && nextStatuses(rec).length ? `
+          ${(Auth.canDo('manageProjects') || Auth.can(['QA_INSPECTOR']) || Auth.created(rec)) && nextStatuses(rec).length ? `
             <button class="btn btn-primary" data-csp-onclick="${sealDelegatedAction`ViewProtectionSettings.openApproveModal('${rec.id}')`}">Update Status</button>
           ` : ''}
         </div>
@@ -624,10 +624,8 @@ const ViewProtectionSettings = globalThis.ViewProtectionSettings = (() => {
           </div>
           <div class="form-group">
             <label for="protectionsettings-preparedById-9">Prepared By</label>
-            <select name="preparedById" id="protectionsettings-preparedById-9">
-              <option value="${cu.id}" selected>${esc(cu.fullName)}</option>
-              ${users.filter(u => u.id !== cu.id).map(u => `<option value="${u.id}">${esc(u.fullName)}</option>`).join('')}
-            </select>
+            <input name="preparedById" id="protectionsettings-preparedById-9" type="hidden" value="${cu.id}">
+            <div>${esc(cu.fullName)}</div>
           </div>
           <div class="form-group">
             <label for="protectionsettings-status-10">Status</label>
@@ -986,11 +984,12 @@ const ViewProtectionSettings = globalThis.ViewProtectionSettings = (() => {
   /* Next steps this user may take. Approval needs an Admin or Plant Head who did
      not prepare the register, and comes only after review. */
   function nextStatuses(rec) {
-    const next = { DRAFT: ['PENDING REVIEW', 'SUPERSEDED'], 'PENDING REVIEW': ['DRAFT', 'APPROVED', 'SUPERSEDED'],
+    const next = { DRAFT: ['PENDING REVIEW', 'SUPERSEDED'], 'PENDING REVIEW': ['DRAFT', 'REVIEWED', 'SUPERSEDED'], REVIEWED: ['PENDING REVIEW', 'APPROVED', 'SUPERSEDED'],
                    APPROVED: ['SUPERSEDED'] }[rec.status] || [];
     const canApprove = Auth.can(['ADMIN', 'PLANT_HEAD']) && !Auth.created(rec)
       && rec.preparedById !== Auth.currentUser()?.id;
-    return next.filter(s => s !== 'APPROVED' || canApprove);
+    return next.filter(s => (s !== 'APPROVED' || (canApprove && rec.reviewedById !== Auth.currentUser()?.id))
+      && (s !== 'REVIEWED' || (Auth.can(['ADMIN', 'SERVICE_MANAGER', 'PLANT_HEAD', 'PROJECT_MANAGER', 'QA_INSPECTOR']) && !Auth.wrote(rec) && rec.preparedById !== Auth.currentUser()?.id)));
   }
 
   /* ── Approve / update status modal ──────────────────────────────────── */
@@ -999,10 +998,8 @@ const ViewProtectionSettings = globalThis.ViewProtectionSettings = (() => {
     if (!rec) return;
     const next = nextStatuses(rec);
     if (!next.length) { toast('A superseded register cannot be changed', 'error'); return; }
-    const users = DB.all('users');
     const today = new Date().toISOString().slice(0, 10);
     const final = rec.status === 'APPROVED';
-    const me = Auth.currentUser();
 
     Modal.open('Update Register Status', `
       <form id="ps-approve-form" data-csp-onsubmit="${sealDelegatedAction`ViewProtectionSettings.submitApproval(event,'${id}')`}">
@@ -1012,26 +1009,14 @@ const ViewProtectionSettings = globalThis.ViewProtectionSettings = (() => {
             ${(final ? next : [rec.status, ...next]).map(s => `<option value="${s}" ${rec.status===s?'selected':''}>${s}</option>`).join('')}
           </select>
         </div>
-        ${final ? '' : `<div class="form-group">
-          <label for="protectionsettings-reviewedById-60">Reviewed By</label>
-          <select name="reviewedById" id="protectionsettings-reviewedById-60">
-            <option value="">— None —</option>
-            ${unlistedPerson(rec.reviewedById, users)}
-            ${users.filter(u => u.id !== rec.preparedById).map(u => `<option value="${u.id}" ${u.id===rec.reviewedById?'selected':''}>${esc(u.fullName)}</option>`).join('')}
-          </select>
-        </div>
         <div class="form-group">
-          <label for="protectionsettings-reviewedDate-61">Review Date</label>
-          <input name="reviewedDate" type="date" value="${rec.reviewedDate || today}" id="protectionsettings-reviewedDate-61">
+          <label>Reviewed By</label>
+          <div>${rec.reviewedById ? userName(rec.reviewedById) : 'Not yet reviewed'}</div>
         </div>
         ${next.includes('APPROVED') ? `<div class="form-group">
-          <label for="protectionsettings-approvedDate-63">Approval Date (when approving as ${esc(me.fullName)})</label>
+          <label for="protectionsettings-approvedDate-63">Approval Date</label>
           <input name="approvedDate" type="date" value="${today}" id="protectionsettings-approvedDate-63">
-        </div>` : ''}`}
-        <div class="form-group">
-          <label for="protectionsettings-notes-64">Notes</label>
-          <textarea name="notes" rows="2" placeholder="Any notes on approval or review…" id="protectionsettings-notes-64">${esc(rec.notes || '')}</textarea>
-        </div>
+        </div>` : ''}
         <div class="form-actions">
           <button type="button" class="btn" data-csp-onclick="${sealDelegatedAction`Modal.close()`}">Cancel</button>
           <button type="submit" class="btn btn-primary">Update</button>
@@ -1042,24 +1027,23 @@ const ViewProtectionSettings = globalThis.ViewProtectionSettings = (() => {
 
   function submitApproval(e, id) {
     e.preventDefault();
-    if (!Auth.canDo('manageProjects')) { toast('Permission denied', 'error'); return; }
     const fd = new FormData(e.target);
     const prev = DB.find('protectionSettings', id);
     const status = fd.get('status');
-    if (status !== prev.status && !nextStatuses(prev).includes(status)) { toast('You cannot set this status', 'error'); return; }
-    const patch = { status, notes: fd.get('notes') || null };
-    if (prev.status !== 'APPROVED') {   // the review and approval of a register in use stay as they are
-      patch.reviewedById = fd.get('reviewedById') || null;
-      patch.reviewedDate = fd.get('reviewedDate') || null;
+    if (!nextStatuses(prev).includes(status)) { toast('Select an authorized next status', 'error'); return; }
+    const patch = { status };
+    if (status === 'REVIEWED') {
+      patch.reviewedById = Auth.currentUser().id;
+      patch.reviewedDate = new Date().toISOString().slice(0, 10);
     }
-    const { reviewedById } = patch;
-    if (status === 'PENDING REVIEW' && !reviewedById) { toast('Select a reviewer before sending for review', 'error'); return; }
+    if (prev.status === 'REVIEWED' && status === 'PENDING REVIEW') {
+      patch.reviewedById = null;
+      patch.reviewedDate = null;
+    }
     if (status === 'APPROVED') {
-      if (!reviewedById) { toast('Select a reviewer before approving', 'error'); return; }
       patch.approvedById = Auth.currentUser().id;
       patch.approvedDate = fd.get('approvedDate') || null;
-      if (!patch.approvedDate) { toast('Approval Date is required to approve', 'error'); return; }
-      if (reviewedById === prev.preparedById) { toast('The preparer cannot review their own register', 'error'); return; }
+      if (!patch.approvedDate) { toast('Approval Date is required', 'error'); return; }
     }
     DB.update('protectionSettings', id, patch);
     DB.audit(Auth.currentUser().id, 'protectionSettings', id, 'UPDATE', prev, patch);

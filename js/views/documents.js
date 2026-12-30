@@ -68,12 +68,13 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
   const OPEN_STATUSES = ['DRAFT', 'UNDER_REVIEW'];
   const NEXT_STATUSES = {
     DRAFT:        ['UNDER_REVIEW', 'SUPERSEDED', 'OBSOLETE'],
-    UNDER_REVIEW: ['DRAFT', 'APPROVED', 'SUPERSEDED', 'OBSOLETE'],
+    UNDER_REVIEW: ['DRAFT', 'REVIEWED', 'SUPERSEDED', 'OBSOLETE'],
+    REVIEWED: ['UNDER_REVIEW', 'APPROVED', 'SUPERSEDED', 'OBSOLETE'],
     APPROVED:     ['SUPERSEDED', 'OBSOLETE'],
     SUPERSEDED:   ['OBSOLETE'],
     OBSOLETE:     [],
   };
-  const STEP_FIELDS = { DRAFT: ['reviewedById'], UNDER_REVIEW: ['reviewedById'], APPROVED: ['reviewedById', 'issueDate'] };
+  const STEP_FIELDS = { UNDER_REVIEW: ['reviewedById', 'reviewedDate'], REVIEWED: ['reviewedById', 'reviewedDate'], APPROVED: ['issueDate'] };
   let _opened = {};   // the form as it was opened, to tell what the user changed
 
   function canApproveDoc(d) {
@@ -81,7 +82,7 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
   }
   function statusChoices(d) {
     if (!d) return OPEN_STATUSES;
-    return [d.status, ...(NEXT_STATUSES[d.status] || OPEN_STATUSES).filter(s => s !== 'APPROVED' || canApproveDoc(d))];
+    return [d.status, ...(NEXT_STATUSES[d.status] || OPEN_STATUSES).filter(s => (s !== 'APPROVED' || (canApproveDoc(d) && d.reviewedById !== Auth.currentUser()?.id)) && (s !== 'REVIEWED' || (Auth.can(['ADMIN', 'SERVICE_MANAGER', 'PLANT_HEAD', 'QA_INSPECTOR']) && !Auth.wrote(d) && d.preparedById !== Auth.currentUser()?.id)))];
   }
 
   function userName(id) {
@@ -356,21 +357,11 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
   /* ── Document form HTML (shared add/edit) ─────────────────────────────── */
   function docFormHtml(d) {
     const v        = d || {};
-    const users    = DB.all('users').filter(u => u.isActive !== false);
     const projects = Projects.all();
     const workOrders = WorkOrders.all();
 
-    const userOpts = unlistedPerson(v.preparedById || v.uploadedById, users) + users.map(u =>
-      `<option value="${u.id}" ${(v.preparedById || v.uploadedById) === u.id ? 'selected' : ''}>${esc(u.fullName)} (${roleLabel(u.role)})</option>`
-    ).join('');
-
-    const reviewerOpts = `<option value="">— None —</option>` + unlistedPerson(v.reviewedById, users) + users.map(u =>
-      `<option value="${u.id}" ${v.reviewedById === u.id ? 'selected' : ''}>${esc(u.fullName)}</option>`
-    ).join('');
-
-    const approverOpts = `<option value="">— None —</option>` + unlistedPerson(v.approvedById, users) + users.map(u =>
-      `<option value="${u.id}" ${v.approvedById === u.id ? 'selected' : ''}>${esc(u.fullName)}</option>`
-    ).join('');
+    const preparer = v.preparedById || Auth.currentUser()?.id;
+    const userOpts = `<option value="${esc(preparer || '')}">${esc(userName(preparer))}</option>`;
 
     const projOpts = `<option value="">— Not linked —</option>` + projects.map(p =>
       `<option value="${p.id}" ${v.projectId === p.id ? 'selected' : ''}>${p.projectCode} — ${esc(p.title)}</option>`
@@ -432,15 +423,15 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
       <div class="csp-style-d151051492">
         <div class="form-group">
           <label for="doc-f-preparer" class="form-label">Prepared By *</label>
-          <select class="form-control" id="doc-f-preparer" required>${userOpts}</select>
+          <select class="form-control" id="doc-f-preparer" required disabled>${userOpts}</select>
         </div>
         <div class="form-group">
           <label for="doc-f-reviewer" class="form-label">Reviewed By</label>
-          <select class="form-control" id="doc-f-reviewer">${reviewerOpts}</select>
+          <input class="form-control" id="doc-f-reviewer" data-id="${esc(v.reviewedById || '')}" readonly value="${esc(userName(v.reviewedById))}">
         </div>
         <div class="form-group">
           <label for="doc-f-approver" class="form-label">Approved By</label>
-          <select class="form-control" id="doc-f-approver">${approverOpts}</select>
+          <input class="form-control" id="doc-f-approver" data-id="${esc(v.approvedById || '')}" readonly value="${esc(userName(v.approvedById))}">
         </div>
       </div>
       <div class="form-group">
@@ -483,8 +474,8 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
       projectId:     document.getElementById('doc-f-project')?.value          || null,
       workOrderId:   document.getElementById('doc-f-workorder')?.value        || null,
       preparedById:  document.getElementById('doc-f-preparer')?.value         || null,
-      reviewedById:  document.getElementById('doc-f-reviewer')?.value         || null,
-      approvedById:  document.getElementById('doc-f-approver')?.value         || null,
+      reviewedById:  document.getElementById('doc-f-reviewer')?.dataset.id         || null,
+      approvedById:  document.getElementById('doc-f-approver')?.dataset.id         || null,
       issueDate:     document.getElementById('doc-f-issuedate')?.value        || null,
       tags:          document.getElementById('doc-f-tags')?.value?.trim()     || null,
       description:   document.getElementById('doc-f-desc')?.value?.trim()     || null,
@@ -528,6 +519,9 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
       toast('Only approvers can approve documents', 'danger'); return;
     }
 
+    data.preparedById = u.id;
+    data.reviewedById = null;
+    data.approvedById = null;
     data.docCode = nextDocNumber();
     const rec = DB.insert('documents', data);
     DB.audit(u.id, 'Document', rec.id, 'CREATE', null, rec);
@@ -585,6 +579,7 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
         docCode: prev.docCode,
         // A revision is a new document: it needs its own review and approval.
         status:       'DRAFT',
+        preparedById: u.id,
         reviewedById: null,
         approvedById: null,
       });
@@ -605,11 +600,15 @@ const ViewDocuments = globalThis.ViewDocuments = (() => {
         }
         patch = Object.fromEntries(['status', ...step.filter(k => changed.includes(k))].map(k => [k, patch[k]]));
       }
-      if (moved && patch.status === 'APPROVED') {
-        const reviewer = 'reviewedById' in patch ? patch.reviewedById : prev.reviewedById;
-        if (!reviewer || reviewer === prev.preparedById) { toast('Select a reviewer other than the preparer before approving', 'danger'); return; }
-        patch.approvedById = u.id;
+      if (moved && patch.status === 'REVIEWED') {
+        patch.reviewedById = u.id;
+        patch.reviewedDate = new Date().toISOString().slice(0, 10);
       }
+      if (moved && prev.status === 'REVIEWED' && patch.status === 'UNDER_REVIEW') {
+        patch.reviewedById = null;
+        patch.reviewedDate = null;
+      }
+      if (moved && patch.status === 'APPROVED') patch.approvedById = u.id;
       DB.update('documents', id, patch);
       DB.audit(u.id, 'Document', id, 'UPDATE', prev, { ...prev, ...patch });
       Modal.close();

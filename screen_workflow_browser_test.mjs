@@ -144,7 +144,9 @@ try {
   await author.locator('#doc-f-file').setInputFiles({ name: 'method.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nTest document') });
   const doc = await author.evaluate(async () => {
     const offered = choices('doc-f-status');
-    fill({ 'doc-f-title': 'Method statement', 'doc-f-status': 'UNDER_REVIEW', 'doc-f-preparer': Auth.currentUser().id });
+    const preparer = document.getElementById('doc-f-preparer');
+    must(preparer.disabled && preparer.value === Auth.currentUser().id, 'preparer is the signed-in user');
+    fill({ 'doc-f-title': 'Method statement', 'doc-f-status': 'UNDER_REVIEW' });
     await ViewDocuments.createDocument();
     const rec = DB.all('documents')[0];
     ViewDocuments.openEditModal(rec.id);
@@ -226,13 +228,14 @@ try {
     // Changing the content together with the approval is stopped on the screen.
     ViewDocuments.render();
     ViewDocuments.openEditModal(doc);
-    fill({ 'doc-f-title': 'Rewritten', 'doc-f-status': 'APPROVED' });
+    fill({ 'doc-f-title': 'Rewritten', 'doc-f-status': 'REVIEWED' });
     submit('doc-form');
     must(DB.find('documents', doc).title === 'Method statement', 'content changed with approval');
     ViewDocuments.openEditModal(doc);
-    fill({ 'doc-f-reviewer': me, 'doc-f-status': 'APPROVED' });
+    must(document.getElementById('doc-f-reviewer').readOnly, 'reviewer is read-only');
+    fill({ 'doc-f-status': 'REVIEWED' });
     submit('doc-form');
-    must(DB.find('documents', doc).status === 'APPROVED' && DB.find('documents', doc).approvedById === me, 'document approval');
+    must(DB.find('documents', doc).status === 'REVIEWED' && DB.find('documents', doc).reviewedById === me, 'document review');
     ViewCostTracker.approveActual(cost);
     ViewProcurement.advance(po, 'APPROVED');
     ViewProcurement.openEditModal(po);
@@ -262,9 +265,24 @@ try {
     ViewProtectionSettings.render({ id: ps });
     ViewProtectionSettings.openApproveModal(ps);
     must(!choices('protectionsettings-status-59').includes('APPROVED'), 'managers do not approve protection settings');
+    fill({ 'protectionsettings-status-59': 'REVIEWED' });
+    submit('ps-approve-form');
+    must(DB.find('protectionSettings', ps).reviewedById === me, 'settings review');
     Modal.close();
   }, { ...ids, ...made, doc: doc.id });
   await synced(second, 'colleague screens');
+
+  const admin = await device('admin@example.com');
+  await pull(admin);
+  await admin.evaluate(doc => {
+    ViewDocuments.render();
+    ViewDocuments.openEditModal(doc);
+    fill({ 'doc-f-status': 'APPROVED' });
+    submit('doc-form');
+    must(DB.find('documents', doc).status === 'APPROVED' && DB.find('documents', doc).approvedById === Auth.currentUser().id, 'document approval');
+  }, doc.id);
+  await synced(admin, 'document approval');
+  await pull(second);
 
   /* ── A new revision starts over as a draft ──────────────────────── */
   const revision = await second.evaluate(doc => {
@@ -282,7 +300,6 @@ try {
   await synced(second, 'new revision');
 
   /* ── The administrator approves settings; approved work is kept ─── */
-  const admin = await device('admin@example.com');
   await pull(admin);
   const kept = await admin.evaluate(({ ps, ra, wo, p, t, cert, clearance }) => {
     ViewWorkCertificate.acceptCertificate(cert);
@@ -292,8 +309,7 @@ try {
     must(DB.find('chargingClearances', clearance).status === 'ISSUED' && Transformers.find(t).energizationDate, 'clearance');
     ViewProtectionSettings.render({ id: ps });
     ViewProtectionSettings.openApproveModal(ps);
-    const reviewer = choices('protectionsettings-reviewedById-60').find(Boolean);
-    fill({ 'protectionsettings-status-59': 'APPROVED', 'protectionsettings-reviewedById-60': reviewer });
+    fill({ 'protectionsettings-status-59': 'APPROVED' });
     submit('ps-approve-form');
     ViewRiskAssessment.deleteRA(ra);
     const raAsked = modalOpen();

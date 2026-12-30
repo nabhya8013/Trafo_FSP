@@ -32,3 +32,10 @@ def test_invalid_numbers_and_blank_required_values():
             assert validate_by_rule(rule, value)["errors"], (rule, value)
     assert validate_by_rule("TEXT_NAME", "   ", required=True)["errors"]
     assert validate_by_rule("TEXT_NAME", "Project Alpha")["errors"] == []
+
+
+def test_numeric_types_and_date_format_match_browser():
+    for rule in ("NUM_NONNEG", "NUM_POSITIVE", "HUMIDITY", "PF"):
+        for value in (True, False, [], [1], {}):
+            assert validate_by_rule(rule, value)["errors"], (rule, value)
+    assert validate_by_rule("DATE_ACTUAL", "20240101")["errors"]

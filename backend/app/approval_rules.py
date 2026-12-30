@@ -111,9 +111,11 @@ _ptw_close = Step(_ISSUE_PTW, creator=True)
 _hot_cancel = Step(_MANAGE_SAFETY, creator=True)
 _hot_close = Step(_MANAGE_SAFETY, _HOT_CLOSE | {"notes"}, _set("closedById", "postWorkInspectionById"))
 _plan_step = Step(_ENGINEERING, creator=True, assignee=True)
-_doc_move = Step(_DOC_WRITERS, _set("reviewedById"), creator=True)
+_doc_move = Step(_DOC_WRITERS, creator=True)
+_REVIEWERS = _SENIOR | {"QA_INSPECTOR", "PROJECT_MANAGER"}
+_review_step = Step(_REVIEWERS, _set("reviewedById", "reviewedDate"), _set("reviewedById"))
 _doc_retire = Step(_DOC_WRITERS, creator=True)
-_register_move = Step(_MANAGE_PROJECTS, _REVIEW, creator=True)
+_register_move = Step(_MANAGE_PROJECTS, creator=True)
 _buy = Step(_HQ, creator=True)
 _ra_live = Step(_ENGINEERING)
 
@@ -172,33 +174,35 @@ WORKFLOWS: dict[str, Workflow] = {
             ("APPROVED", "SUPERSEDED"): _ra_live,
             ("ACTIVE", "SUPERSEDED"): _ra_live,
         }),
-    # approvedById may name the intended approver on a draft, as the form allows.
     "documents": Workflow(
         initial=("DRAFT", "UNDER_REVIEW"), open=_set("DRAFT", "UNDER_REVIEW"),
-        author_fields=("preparedById",), shared=_set("reviewedById", "approvedById", "approvedDate", "issueDate"),
+        author_fields=("preparedById",), shared=_set("reviewedById", "reviewedDate", "approvedById", "approvedDate", "issueDate"),
+        evidence=_set("reviewedById", "reviewedDate", "approvedById", "approvedDate"),
         admin_deletable=_set("OBSOLETE"),
         steps={
             ("DRAFT", "UNDER_REVIEW"): _doc_move,
             ("UNDER_REVIEW", "DRAFT"): _doc_move,
-            ("UNDER_REVIEW", "APPROVED"): Step(
-                _SENIOR, _set("reviewedById", "approvedById", "approvedDate", "issueDate"),
-                _set("approvedById"), approval=True),
-            **{(status, "SUPERSEDED"): _doc_retire for status in ("DRAFT", "UNDER_REVIEW", "APPROVED")},
-            **{(status, "OBSOLETE"): _doc_retire for status in ("DRAFT", "UNDER_REVIEW", "APPROVED", "SUPERSEDED")},
+            ("UNDER_REVIEW", "REVIEWED"): _review_step,
+            ("REVIEWED", "UNDER_REVIEW"): Step(_DOC_WRITERS, _set("reviewedById", "reviewedDate"), creator=True),
+            ("REVIEWED", "APPROVED"): Step(
+                _SENIOR, _set("approvedById", "approvedDate", "issueDate"), _set("approvedById"), approval=True),
+            **{(status, "SUPERSEDED"): _doc_retire for status in ("DRAFT", "UNDER_REVIEW", "REVIEWED", "APPROVED")},
+            **{(status, "OBSOLETE"): _doc_retire for status in ("DRAFT", "UNDER_REVIEW", "REVIEWED", "APPROVED", "SUPERSEDED")},
         }),
     "protectionSettings": Workflow(
         initial=("DRAFT", "PENDING REVIEW"), open=_set("DRAFT", "PENDING_REVIEW"),
-        editors=_MANAGE_PROJECTS, editor_fields=_REVIEW, shared=_REVIEW,
-        author_fields=("preparedById",), evidence=_set("approvedById", "approvedDate"),
+        editors=_MANAGE_PROJECTS, editor_fields=_set("notes"),
+        shared=_set("reviewedById", "reviewedDate", "approvedById", "approvedDate", "notes"),
+        author_fields=("preparedById",), evidence=_set("reviewedById", "reviewedDate", "approvedById", "approvedDate"),
         steps={
             ("DRAFT", "PENDING REVIEW"): _register_move,
             ("PENDING REVIEW", "DRAFT"): _register_move,
-            ("PENDING REVIEW", "APPROVED"): Step(
-                _set("ADMIN", "PLANT_HEAD"), _REVIEW | {"approvedById", "approvedDate"},
+            ("PENDING REVIEW", "REVIEWED"): _review_step,
+            ("REVIEWED", "PENDING REVIEW"): Step(_MANAGE_PROJECTS, _set("reviewedById", "reviewedDate"), creator=True),
+            ("REVIEWED", "APPROVED"): Step(
+                _set("ADMIN", "PLANT_HEAD"), _set("approvedById", "approvedDate", "notes"),
                 _set("approvedById"), approval=True),
-            ("DRAFT", "SUPERSEDED"): _register_move,
-            ("PENDING REVIEW", "SUPERSEDED"): _register_move,
-            ("APPROVED", "SUPERSEDED"): Step(_MANAGE_PROJECTS, _set("notes")),
+            **{(status, "SUPERSEDED"): Step(_MANAGE_PROJECTS, _set("notes"), creator=True) for status in ("DRAFT", "PENDING REVIEW", "REVIEWED", "APPROVED")},
         }),
     "deviations": Workflow(
         initial=("OPEN",), open=_set("OPEN"), editors=ANYONE,
@@ -459,6 +463,8 @@ def create_errors(record_type: str, payload: dict, status, *, actor_id: str,
             return {"status": "Create a draft before release or approval."}
         return {}
     errors = {}
+    if record_type in {"documents", "protectionSettings"} and payload.get("preparedById") not in (None, "", actor_id):
+        errors["preparedById"] = "The preparer must be the signed-in user."
     if flow.creators is not None and roles is not None and not roles & flow.creators:
         errors["record"] = "Your role cannot create this record."
     if workflow_key(record_type, status) not in {status_key(name) for name in flow.initial}:
@@ -490,11 +496,28 @@ def update_errors(record_type: str, before: dict | None, payload: dict, previous
     step = None
     if previous not in flow.statuses:
         # Written before these rules existed: it may only be put back to a first step.
-        if previous in APPROVED_STATES and (changed or scope_changed):
-            errors["record"] = "This record is locked. Create a new record or revision to change it."
+        if previous in APPROVED_STATES:
+            if changed or scope_changed or key != previous:
+                errors["record"] = "This record is locked. Create a new record or revision to change it."
+            return errors
         if key != previous and key not in {status_key(name) for name in flow.initial}:
             errors["status"] = "This status transition is not permitted."
         return errors
+    if record_type in {"documents", "protectionSettings"}:
+        if "preparedById" in changed:
+            errors["preparedById"] = "The preparer cannot be changed."
+        if key == "REVIEWED" and previous != key:
+            if payload.get("reviewedById") != actor_id:
+                errors["reviewedById"] = "The reviewer must be the signed-in user."
+            if actor_id in authors or actor_id == (before or {}).get("preparedById"):
+                errors["reviewedById"] = "The author cannot review their own record."
+        if previous == "REVIEWED" and key == "APPROVED":
+            reviewer = (before or {}).get("reviewedById")
+            if not reviewer or reviewer == actor_id or reviewer in authors:
+                errors["reviewedById"] = "Approval requires an independent recorded reviewer."
+        if previous == "REVIEWED" and key in {"UNDER_REVIEW", "PENDING_REVIEW"}:
+            if not _blank(payload.get("reviewedById")) or not _blank(payload.get("reviewedDate")):
+                errors["reviewedById"] = "Clear the review when returning for review."
     if key != previous:
         step = find_step(record_type, previous_status, status)
         if step is None:
@@ -603,3 +626,33 @@ def record_authors(record_type: str, creator_id: str | None, payload: dict, hist
                 authors.add(actor_id)
         before = row
     return authors
+
+
+def authenticated_review(record_type, row, history, reviews) -> bool:
+    """Require a recorded reviewer transition for the current, unchanged revision."""
+    pending = {"documents": "UNDER_REVIEW", "protectionSettings": "PENDING_REVIEW"}.get(record_type)
+    if not pending or status_key(row.status) != "REVIEWED":
+        return False
+    previous = None
+    verified = False
+    for actor, snapshot in history:
+        if not isinstance(snapshot, dict):
+            return False
+        status = status_key(snapshot.get("status"))
+        if status != "REVIEWED":
+            verified = False
+        elif previous is not None and status_key(previous.get("status")) == status_key(pending):
+            old = previous.get("payload") or {}
+            new = snapshot.get("payload") or {}
+            verified = bool(actor and new.get("reviewedById") == actor
+                            and (actor, snapshot.get("version")) in reviews
+                            and not changed_fields(old, new) - {"reviewedById", "reviewedDate"}
+                            and all(previous.get(k) == snapshot.get(k) for k in ("project_id", "transformer_id")))
+        elif previous is None:
+            verified = False
+        elif verified:
+            verified = not changed_fields(previous.get("payload") or {}, snapshot.get("payload") or {}) and all(
+                previous.get(k) == snapshot.get(k) for k in ("project_id", "transformer_id"))
+        previous = snapshot
+    return bool(verified and previous and not changed_fields(previous.get("payload") or {}, row.payload or {})
+                and previous.get("project_id") == row.project_id and previous.get("transformer_id") == row.transformer_id)

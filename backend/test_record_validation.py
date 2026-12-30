@@ -25,7 +25,7 @@ def test_permit_hazards():
 def test_approval_requires_role_reviewer_and_current_actor():
     base = {"preparedById": "preparer", "reviewedById": "reviewer", "approvedById": "approver"}
     args = {"creating": False, "creator_id": "preparer", "actor_id": "approver",
-            "previous_status": "UNDER_REVIEW"}
+            "previous_status": "REVIEWED", "previous_payload": dict(base), "review_verified": True}
     assert validate_record("documents", base, "APPROVED", actor_roles={"PLANT_HEAD"}, **args) == {}
     assert "status" in validate_record("documents", base, "APPROVED", actor_roles={"VIEWER"}, **args)
     assert "approvedById" in validate_record("documents", {**base, "approvedById": "other"},

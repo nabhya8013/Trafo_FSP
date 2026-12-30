@@ -69,7 +69,7 @@ def test_fixture_covers_every_type():
 
 @pytest.mark.parametrize("record_type", sorted(RECORD_TYPES))
 def test_browser_record_round_trips_without_loss(site, record_type):
-    entity_id, record = site.browser_record(record_type)
+    entity_id, record = site.browser_record(record_type, actor_id=site.admin.id)
     pushed = site.admin.push(record_type, entity_id, "create", record)
     assert pushed["status"] == "accepted", pushed
 
