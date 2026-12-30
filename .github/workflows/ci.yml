@@ -119,9 +119,6 @@ jobs:
           -o junit_family=xunit1
           --junitxml=../artifacts/phase6/api.xml
 
-      - name: Verify Phase 6 reviewer controls
-        run: node --test phase6_review_ui.test.mjs
-
       - name: Verify Phase 8 safe load harness
         working-directory: backend
         run: python -m pytest -q test_phase8_load.py
@@ -140,7 +137,7 @@ jobs:
           CHROME_BIN: /usr/bin/google-chrome
         run: |
           npm install --no-save --no-package-lock playwright-core@1.55.0
-          node phase8_export_load.test.mjs > artifacts/phase8/exports.txt
+          node tests/frontend/phase8_export_load.test.mjs > artifacts/phase8/exports.txt
 
       - name: Upload Phase 8 load evidence
         if: always()
@@ -199,40 +196,33 @@ jobs:
           node --check backend/app/portal.js
 
       - name: Check frontend assets and source secrets
-        run: node frontend_ci_test.mjs
+        run: node tests/frontend/frontend_ci_test.mjs
 
       - name: Verify Phase 1 validation catalogue contract
         run: |
           node scripts/check_validation_catalogue.mjs
-          node validation_catalogue_test.mjs
+          node tests/frontend/validation_catalogue_test.mjs
           python -m pytest backend/test_validation_catalogue.py -q
 
       - name: Verify delegated action injection protection
         env:
           CHROME_BIN: /usr/bin/google-chrome
-        run: node delegation_security_test.mjs
+        run: node tests/frontend/delegation_security_test.mjs
 
       - name: Verify field rendering in Chromium
         env:
           CHROME_BIN: /usr/bin/google-chrome
         run: |
           npm install --no-save --package-lock=false playwright-core@1.55.0
-          node field_xss_browser_test.mjs
-          node qa_report_xss_browser_test.mjs
-          node browser_sync_integration.mjs
-          node browser_sync_multidevice.mjs
-          node browser_sync_roles.mjs
-          node screen_workflow_browser_test.mjs
-          node phase6_browser_controls_test.mjs
-          node account_switch_browser_test.mjs
-          node login_mfa_browser_test.mjs
-
-      - name: Verify field XSS in Chromium
-        env:
-          CHROME_BIN: /usr/bin/google-chrome
-        run: |
-          npm install --no-save --no-package-lock playwright-core@1.55.0
-          node field_xss_browser_test.mjs
+          node tests/frontend/field_xss_browser_test.mjs
+          node tests/frontend/qa_report_xss_browser_test.mjs
+          node tests/frontend/browser_sync_integration.mjs
+          node tests/frontend/browser_sync_multidevice.mjs
+          node tests/frontend/browser_sync_roles.mjs
+          node tests/frontend/screen_workflow_browser_test.mjs
+          node tests/frontend/phase6_browser_controls_test.mjs
+          node tests/frontend/account_switch_browser_test.mjs
+          node tests/frontend/login_mfa_browser_test.mjs
 
       - name: Run Phase 5 browser evidence against PostgreSQL
         env:
@@ -265,36 +255,37 @@ jobs:
 
       - name: Check QA regressions
         run: |
-          node sync_queue_test.mjs
-          node sync_reliability_test.mjs
-          node attachment_sync_test.mjs
-          node attachment_office_integrity_test.mjs
-          node csv_export_regression.test.mjs
-          node defects_csv_filter_test.mjs
-          node account_isolation_test.mjs
-          node user_assignment_test.mjs
-          node view_result_safety_test.mjs
-          node input_preservation_test.mjs
-          node reports_xss_test.mjs
-          node --test reports_project_filter_regression.test.mjs
-          node js/postcommissioninglog.test.mjs
-          node --test js/incidents.test.mjs
-          node --test js/handoverreport.test.mjs
-          node --test js/ptw.test.mjs
-          node --test tapchanger_visibility_regression.test.mjs
-          node js/efficiencycalc.test.mjs
-          node js/insulationaging.test.mjs
+          node tests/frontend/sync_queue_test.mjs
+          node tests/frontend/sync_reliability_test.mjs
+          node tests/frontend/attachment_sync_test.mjs
+          node tests/frontend/attachment_office_integrity_test.mjs
+          node tests/frontend/csv_export_regression.test.mjs
+          node tests/frontend/defects_csv_filter_test.mjs
+          node tests/frontend/account_isolation_test.mjs
+          node tests/frontend/user_assignment_test.mjs
+          node tests/frontend/view_result_safety_test.mjs
+          node tests/frontend/input_preservation_test.mjs
+          node tests/frontend/reports_xss_test.mjs
+          node --test tests/frontend/app-effects.test.mjs
+          node --test tests/frontend/reports_project_filter_regression.test.mjs
+          node tests/frontend/postcommissioninglog.test.mjs
+          node --test tests/frontend/incidents.test.mjs
+          node --test tests/frontend/handoverreport.test.mjs
+          node --test tests/frontend/ptw.test.mjs
+          node --test tests/frontend/tapchanger_visibility_regression.test.mjs
+          node tests/frontend/efficiencycalc.test.mjs
+          node tests/frontend/insulationaging.test.mjs
           python -m pytest backend/test_record_validation.py -q
 
       - name: Verify Phase 5 workflow contracts
         shell: bash
         run: |
-          for file in phase5_*.test.mjs; do node "$file"; done
+          for file in tests/frontend/phase5_*.test.mjs; do node "$file"; done
 
       - name: Scan tracked source for committed secrets
         shell: bash
         run: |
-          ! git grep -nE '(BEGIN (RSA|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,})' -- ':!SECURITY_CHECKLIST.md'
+          ! git grep -nE '(BEGIN (RSA|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,})' -- ':!docs/security/SECURITY_CHECKLIST.md'
 
       - name: Check whitespace errors
         run: git diff --check

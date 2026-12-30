@@ -53,5 +53,5 @@ read in the working tree. Tests were not run for this documentation task.
 
 ## Verification boundary
 
-See `PHASE_4_HANDOFF.md` for executed tests and remaining verification.
+See `docs/handoffs/PHASE_4_HANDOFF.md` for executed tests and remaining verification.
 Production deployment and individual evidence requirements remain unverified.

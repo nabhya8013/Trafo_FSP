@@ -1,5 +1,9 @@
 # Phase 9 role and approval evidence
 
+The mock-only `phase6_review_ui.test.mjs` was later retired. Its document and
+protection review checks are covered by `tests/frontend/phase6_browser_controls_test.mjs`.
+The commands below record the original verification run.
+
 ## Result
 
 PASS for the targeted API and browser checks on base commit `9b92a93`. API tests used isolated SQLite tenants. Browser acceptance used a fresh disposable PostgreSQL 19 database and Chromium.
